@@ -10,8 +10,8 @@ flock -n 9
 out=$(mktemp -d /mnt/scratch/geoduck-tmp/bbt-build.XXXXXXXX)
 {
     make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- -j4 \
-        zImage modules grainmedia/gm8126-ipcam.dtb
-    cat arch/arm/boot/zImage arch/arm/boot/dts/grainmedia/gm8126-ipcam.dtb > "$out/zImage-dtb"
+        zImage modules grainmedia/gm8126-tv-ip862ic.dtb
+    cat arch/arm/boot/zImage arch/arm/boot/dts/grainmedia/gm8126-tv-ip862ic.dtb > "$out/zImage-dtb"
     mkimage -A arm -O linux -T kernel -C none -a 0x8000 -e 0x8000 \
         -n gm8126 -d "$out/zImage-dtb" "$out/uImage.gm8126-bbt-$1"
     release=$(cat include/config/kernel.release)
