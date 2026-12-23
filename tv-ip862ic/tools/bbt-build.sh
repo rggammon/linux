@@ -9,7 +9,7 @@ exec 9>/mnt/scratch/geoduck-tmp/bbt-build.lock
 flock -n 9
 out=$(mktemp -d /mnt/scratch/geoduck-tmp/bbt-build.XXXXXXXX)
 {
-    make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- -j4 \
+    make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- W=1 -j4 \
         zImage modules grainmedia/gm8126-tv-ip862ic.dtb
     cat arch/arm/boot/zImage arch/arm/boot/dts/grainmedia/gm8126-tv-ip862ic.dtb > "$out/zImage-dtb"
     mkimage -A arm -O linux -T kernel -C none -a 0x8000 -e 0x8000 \
