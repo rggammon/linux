@@ -59,6 +59,13 @@ stock frame/statistics ownership is much better established than the precise
 SoC wiring of that link. No source found explicitly labels "capture source
 2 = ISP210"; a live source-select test remains the final proof.
 
+**measured**, stock cap1 state supplied by the owner during Stage 2:
+`+0x00=0x10328000` (capture bit 31 clear), `+0x50=0`, and list pointers
+zero. Cap1 is disabled, so cap0's local-video source 2 cannot be an active
+cap1 feed; in this stock configuration it can only be the ISP. This
+strengthens the link conclusion without replacing the Stage 3 hardware
+selector test. The register interpretation is **datasheet** Ch. 19.
+
 **datasheet**: visually checked Figure 1-1 (1.3, p68), Figure 19-1 (19.3,
 p499), Figure 20-1 (20.3, p591), and signal descriptions in Ch. 2.
 Figure 1-1 groups capture/ISP in the video subsystem but draws no directed
@@ -136,12 +143,22 @@ devices on failure. Preserve the existing direct-YUV-sensor route.
 | `+0x44` | Stock `0x00080000`: progressive bit 19; separate sync bit 11=0. Driver `0x00080800`: embedded sync. Both have H/V active-low valid/reference interpretation (15:12=0) and interface format 00. | **measured** C + **datasheet** 19.4.10, pp515-516. |
 | Meaning on internal link | Format 00 is the CCIR-656-format setting, but bit 11 independently selects separate vs embedded sync. 10 is Sony 16-bit; 11 general 16-bit YCbCr. H/V definition bits choose valid vs synchronization; polarity bits choose active low/high. These describe the video-port front end; source-window selection 2 can bypass it. Whether each bit affects the local bus is not specified. Program the stock tuple first, do not invent embedded SAV/EAV or copy raw-sensor polarities onto it. | **datasheet** 19.4.8/10 and 19.5.2, pp511-516/583-585; bypass applicability is **guess**. |
 | PCLK mux | Vendor ISP PMU registration initializes cap0 `PMU +0x28[21:20]` to **0**, and capture `platform_set_src` clears the relevant clock-selection bits. This is CAP0_CLK, non-inverted, not PLL1-divider selection 2. Current `cap_sensor_clock()` also chooses 0. No ISP-specific switch to 2 is justified by the evidence. A paired real PMU snapshot is still desirable. | **vendor code** V, `fisp_common` PMU table / `fcap_common:platform_set_src`; **datasheet** 4.4.2.7, p114. |
-| Geometry | Negotiate 1280x720 ISP output; stock capture `+0x50=0x02d00500`, source offsets zero. Do not retain hardcoded 640x480 or the universal width-minus-two workaround. The latter gives 638, contrary to the documented source-window width multiple-of-four constraint; it is an old observed workaround, not a sensor requirement. | **measured** C + **vendor code** L + **datasheet** 19.4.11-18, pp516-519. |
+| Geometry | Negotiate 1280x720 ISP output; stock capture `+0x50=0x02d00500`, source offsets zero. Do not retain hardcoded 640x480. OpenIPC/linux#567 establishes that capture needs the line to extend at least two pixels past the active window on the direct-sensor route, explaining 638 instead of 640. Check whether this constraint also applies to the ISP local-video route before removing the workaround there. | **measured** C + **vendor code**, open source L and OpenIPC/linux#567 + **datasheet** 19.4.11-18, pp516-519. |
 | Blanking | Stock ISP `+0x2c=0x000800a0` means 8 lines / 160 pixels; `+0xec=0x01000100`. Capture source offsets `+0x60=0`. Sensor HTP is separately reported as 1690 with 42 MHz PCLK: do not infer sensor line length from the ISP blanking word. | **measured** H/C + **datasheet** 20.4.2.11, p607. |
 | Pixel format | Driver `+0x38=0x500` chooses path-1 422/full-range output, not "packed" by itself. Packing is in path DMA control `+0x204[9:8]` (0=packed); `+0x3c` is source/range, not DMA packing. Stock uses path 0 and a different memory layout; do not copy all its DMA words into the packed path-1 driver. | **vendor code** L + **measured** C + **datasheet** 19.4.7/72, pp510-511/545-546. |
 | Chroma byte order | Swap-bit descriptions and the ISP's illustrated packed sequence are inconsistent. Current driver advertises UYVY, but the datasheet alone does not establish that its literal format word produces UYVY on this route. Check color bars/chroma before choosing swap bits or changing the ABI. | **datasheet** 19.4.7, pp510-511; 20.4.2.15, pp608-609; byte-order resolution is **guess**. |
 
 Additional driver-name/value disagreements (documentation/research only):
+
+**measured**, hardware result reported in
+[OpenIPC/linux#567](https://github.com/OpenIPC/linux/issues/567), added during
+Stage 2: when cap0 selects the sensor's pixel clock and no clock is running,
+any access to capture permanently stalls the bus. This is stronger than a
+stream-on ordering recommendation: clock availability must precede even a
+capture-register read or reset. The same report explains the two-pixel
+active-window margin on the direct-sensor route. Stage 3 must measure that
+margin on the 1280-wide ISP route, not assume either that it is unnecessary
+or that a 1278-wide image is acceptable.
 
 | Driver name/value | Datasheet interpretation | Classification |
 | --- | --- | --- |
@@ -229,6 +246,15 @@ engine until its DMA buffer is allocated and initialized.
 7. Check ISP input/output sizes and frame counter, capture IRQs/completed
    descriptors, exact image length, and visible geometry/color.
 
+**datasheet**, Stage 3 diagnostic added during Stage 2: ISP `+0x3f8`
+provides independent pattern insertion before SI, CI and DT (20.4.2.130,
+PDF pp662-663). Each six-bit field can enable a solid colour, coordinate
+RGB, vertical colour bars or horizontal colour bars; the fields start
+at bits 0, 8 and 24. Use these to isolate ISP -> capture from sensor
+configuration and to check geometry/chroma. They are ISP, not sensor,
+controls and remain Stage 3 work. Do not copy the table's inconsistent
+reserved-bit/RGB-bit descriptions without checking them on hardware.
+
 **guess**: the ordered register-level checklist is in the companion note;
 this is not a hardware-verified minimum recipe. A 1280x720 packed 422 frame
 is 1,843,200 bytes; three require 5,529,600 bytes before lists/encoder buffers.
@@ -261,6 +287,53 @@ capture-backed driver architecture to a second ISP video node without an
 owner decision.
 
 ## 5. QEMU result and Stage 0 decision
+
+### Current upstream verification (Stage 2, 2026-12-23)
+
+**measured**, emulation only: cloned OpenIPC/qemu-bench separately to
+`/mnt/scratch/geoduck-tmp/qemu-bench-new`, at
+`b50d2a638d0187b0d0bc5a8642fb8d2e3f5e240c` (`origin/master`).
+`qemu/setup.sh` built successfully with four-CPU affinity and `TMPDIR`
+under that clone. It uses QEMU v10.2.0,
+`698104725efad4b29079d857dfdebbd804e34c99`, with the setup script's
+model changes; the resulting QEMU version is consequently `dirty`.
+The old qemu-bench clone and its pre-existing local changes were untouched.
+
+**measured**: the branch kernel `7.3.9-g7ff54cef82cc`, reference DTB and
+OpenIPC initramfs boot with `-M gm8126,sensor=ov9710`, `-kernel zImage`,
+`-dtb gm8126-ipcam.dtb`, `-initrd rootfs.cpio.uImage` and
+`-append "console=ttyS0,115200 rdinit=/bin/sh"`. After mounting proc,
+sysfs and devtmpfs, `i2cget -y 0 0x30 0x0a` / `0x0b` return `0x97` /
+`0x11`.
+
+**measured**: a separate private copy of the scrubbed stock flash runs with
+`-M gm8126,flash-file=<copy>,sensor=ov9710` and
+`-global gm-sys8126.chip-id=0x81262200`, no model patches. It loads the
+OV9710 cfg, starts VCD/H.264, and reports `fcap: [0]:IN=ISP`. Monitor
+readback gives ISP function word `0x80773b79`, statistics ready
+`0x03ffffff`, and frame counter `0x069b -> 0x06d7` two seconds apart.
+Runs used no external networking and bounded termination.
+
+**measured**: `TMPDIR=<scratch>/tmp python3
+qemu/tests/test-grainmedia-gm8126.py --qemu
+<clone>/qemu-src/build/qemu-system-arm` finishes with **0 failures**,
+including OV9710 ID, capture, ISP IRQ/statistics/CMI, and migration tests.
+Private build/console/test evidence is under
+`/mnt/scratch/geoduck-tmp/stage2-validation/`; no flash or raw logs are
+committed.
+
+**vendor code**, compatible open-source model inspection: `gm-isp210.c`
+implements register state, frame events/IRQs, statistics and sensor
+exposure feedback. `gm-cap020.c` paints scene-backed frames and executes
+capture lists, but does not check the CAP `+0x3c` path source selector
+(its use of bit 0 for the external-port clock is a different field).
+Colour matrix/gamma and other ISP image registers do not drive a model of
+the silicon image pipeline. Therefore QEMU **can** test probe, I2C,
+interrupts, statistics, exposure and capture flow, but cannot prove the
+ISP -> capture routing or ISP image-register behavior. Those and final
+image/DMA/sync acceptance require hardware.
+
+### Historical Stage 1 run (old clone; not current QEMU capability)
 
 **measured**, QEMU: scrubbed stock flash booted, loaded the OV9710 cfg and
 ISP/capture modules, and reached `Startting vcd...`. A 100-second run with
@@ -306,7 +379,7 @@ Private sensor-run trace SHA256:
 The meaningful final-value comparisons and ordered phases are recorded in
 the companion note, not a dump of proprietary tables.
 
-**guess**, Stage 0 decision: QEMU is useful for ordered initialization,
+**guess**, historical Stage 1 decision, superseded above: QEMU is useful for ordered initialization,
 sensor I2C transactions and control-path boot research. It is **not**
 a Stage 3 video/DMA/sync/quality acceptance environment. Use the existing
 RAM-only `bbt.py --test` loop for that. No more emulation patching is needed
@@ -346,7 +419,7 @@ low, room-image publication or unreviewed GPIO toggles.
 | Exact Bayer-pad state and reset/PWDN wiring | **measured**: sensor responds; **vendor code**: no sensor GPIO reset path. | Compare read-only PMU/pad/GPIO state, then inspect board continuity if needed. No speculative GPIO scan. |
 | Bayer orientation and chroma order/range | **measured**: ISP expects BG; **datasheet**: contradictory swap prose/diagram. | Use a safe color target or sensor pattern only after its control is verified; inspect a privately retained frame with known colors; compare both chroma order interpretations offline. |
 | Minimum enabled block mask, ALBUM/DI and linked-list extensions | **guess**: bypassed optional blocks should work; stock ALBUM/DI tuple is empirical. | First reproduce stock routing/geometry with existing list machinery, then remove one optional behavior at a time; log errors, exact completed-byte count and repeated start/stop behavior. |
-| Source-window width-minus-two workaround | **vendor code**: existing 638-wide direct sensor workaround; **datasheet**: multiples of four. | Test exact 1280-wide ISP output first; only introduce a route-specific crop after checking measured input/output sizes and line-end errors. |
+| Source-window two-pixel line margin | **measured**, OpenIPC/linux#567: direct capture completes only if the line extends at least two pixels beyond the active window; current 638-wide setting is intentional. ISP-route applicability remains untested. | With the input clock running before any capture access, measure the ISP route's line extent and completion at 1280 active pixels; retain the direct-sensor workaround and do not silently shrink the required ISP image. |
 | Statistics sizes/layout/minimum enabled subset | **vendor code**: allocation sizes above; payload details still incomplete. | Allocate guarded DMA buffers before enabling one engine, verify guard regions and frame tags/ready bits; compare fixed vs software-AE behavior later. |
 | Direct ISP YUV/raw DMA fallback, raw12 storage and pitch | **datasheet** only, not stock-used. | Owner-approved RAM-only single-buffer test with statistics/capture off, bounded timeout, FD/overflow/AHB checks and guarded destination; decode raw offline. |
 | DMA/CMA budget alongside encoder | **guess**: capture frames alone need about 5.27 MiB for three packed720p buffers. | Measure concurrent vb2/encoder allocation under actual RAM rootfs, including stream-off/error cleanup; choose CMA from the result. |

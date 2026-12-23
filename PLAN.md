@@ -149,6 +149,14 @@ Flash layout today: OpenIPC nsboot + our U-Boot (rggammon/u-boot
 
 ### Safety rules
 
+- Register addresses, values and sequences used in drivers must come from the
+  datasheet, real-camera dumps, logged runs of the stock firmware (QEMU or
+  camera), or open-source code with a compatible licence. Record the source
+  in the stage note.
+- Vendor-module disassembly may check or explain that evidence, but must
+  not be the only source. Independently confirm Stage 1 facts marked only
+  "vendor code" before using them, and list anything not confirmed.
+  Never copy vendor code.
 - **No flash writes** without an explicit, gated, CRC-verified plan approved by
   the owner. No SPI programmer is on hand: a bad loader write bricks the camera.
 - **Never `saveenv`** in experiments.
@@ -245,14 +253,17 @@ and, where it makes sense, a small PR. Update this plan's status table at the en
   worth using for Stage 3.
 - A one-command "build, stage to TFTP, net-boot, run a test, collect logs" loop.
 
-**QEMU decision (Stage 1, 2026-12-23):** useful for stock boot and ordered
-initialization/I2C tracing, not Stage 3 image/DMA/sync acceptance. Stock boot
-logged ISP writes without a status-bit patch. The available `ov9715` stub has
-16-bit register indices/ID at 0x300a; OV9710 needs an 8-bit-index stub with ID
-at 0x0a. That corrected stub yielded 51 sensor writes and 7,428 ISP writes in
-0x92300000-0x92304fff. ISP remains unimplemented: zero reads corrupt RMW
-results and no ISP frames/IRQs are produced. No QEMU source changes made.
-See `tv-ip862ic/notes/stage-1-architecture.md` for reproduction and limits.
+**QEMU decision (corrected in Stage 2, 2026-12-23):** Stage 1 inspected an
+outdated clone (`d59fea7`). A separate clean qemu-bench `origin/master` clone
+at `b50d2a638d01` builds, has `gm-isp210` and `sensor=ov9710`, boots our
+kernel (sensor ID `0x97 0x11`), and runs a private stock flash copy with
+`-global gm-sys8126.chip-id=0x81262200`. Its GM8126 regressions pass.
+Use QEMU for probe, I2C, interrupts, statistics, exposure and capture-flow
+tests. Source inspection confirms that it does not enforce the CAP +0x3c
+path source selector or implement the ISP image-processing registers:
+routing, image quality and real DMA/sync acceptance still need hardware.
+The old clone and its local changes were left alone. Reproduction and
+measurements: `tv-ip862ic/notes/stage-1-architecture.md`, section 5.
 
 **Exit:** a kernel built from this branch net-boots from the Linux lab host,
 and a script returns the camera to stock afterwards.
@@ -317,7 +328,12 @@ do not require a capture node or a picture from the sensor driver alone.
   stream propagation. CPU register programming first; no command DMA.
 - Extend `gm-cap020` and its bridge/media registration, preserving the direct
   YUV-sensor route: negotiate ISP output 1280x720 instead of hardcoded
-  640x480/width-minus-two; local-video source 2 at CAP +0x3c in startup
+  640x480; check whether its two-pixel line margin also applies to the ISP
+  route before removing the width-minus-two workaround. With capture
+  clocked from the sensor's pixel clock, accessing the capture block while
+  that clock is absent permanently stalls the bus (OpenIPC/linux#567).
+  Establish the running input clock before capture-register access.
+  Use local-video source 2 at CAP +0x3c in startup
   and frame-list writes; separate-sync SRCIF +0x44; documented clock source.
   Audit the names/values listed in the architecture note against Ch. 19;
   do not delete stock ALBUM/DI/list-mode behavior on documentation alone.
@@ -335,7 +351,7 @@ do not require a capture node or a picture from the sensor driver alone.
 
 **Exit:** coherent sensor -> ISP -> capture graph and safe start/stop/error
 paths; RAM-boot validation distinguishes local-video selectors 1 vs 2.
-QEMU traces do not count as frame/DMA acceptance.
+QEMU flow tests do not replace hardware routing/frame/DMA acceptance.
 
 ### Stage 3b: first frame
 
@@ -395,7 +411,7 @@ QEMU traces do not count as frame/DMA acceptance.
 
 | Stage | Status | Notes |
 |---|---|---|
-| 0 Lab and tools | loop working; QEMU research decision made | Linux `bbt.py` recovery loop verified 2026-12-23. QEMU stock ISP/I2C init tracing works without a source patch, but ISP DMA/video is unimplemented; use hardware for Stage 3. See Stage 0 note and Stage 1 architecture. |
+| 0 Lab and tools | loop working; current QEMU verified | Linux `bbt.py` recovery loop verified 2026-12-23. Separate qemu-bench `b50d2a638d01` builds; our kernel boots with `sensor=ov9710`, stock runs with chip ID `0x81262200`, and GM8126 regressions pass. Probe/I2C/IRQ/statistics/exposure/capture flow are testable; CAP source selection and ISP image-register behavior still need hardware. |
 | 1 Data path | research complete; hardware discriminators recorded | Capture frame DMA / ISP statistics DMA established; local-video link strongly supported, needs selector test. Separate sync alone is insufficient: CAP +0x3c source 2 is key. All 24 cfg sections mapped (corrected count), ordered init, statistics sizes, ISP-DMA fallback assessment and Anyka comparison in both Stage 1 notes. No driver changes, hardware access or issue posts. |
 | 2 Sensor + DTS | not started | |
 | 3a ISP plumbing | not started | |

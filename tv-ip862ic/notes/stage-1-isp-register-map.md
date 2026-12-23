@@ -94,6 +94,11 @@ reserved gaps.
 
 ## 3. Vendor initialization order observed in QEMU
 
+This is the historical Stage 1 `d59fea7` trace, not a description of current
+QEMU limitations. Current upstream verification and its useful
+ISP/IRQ/statistics/exposure/capture-flow model are recorded in
+[architecture section 5](stage-1-architecture.md#5-qemu-result-and-stage-0-decision).
+
 **measured**, QEMU only: trace line numbers below refer to the corrected
 8-bit-stub run identified in the architecture note. These are chronological
 phase boundaries, not timing measurements. The complete private trace
@@ -168,6 +173,11 @@ because statistics-off and LUT-bypass intentionally simplify that sequence.
    fields. Clear ISP power-off `PMU +0x0c[12]`, enable ISP HCLK
    `+0x38[21]`; enable capture clocks under capture ownership. Do not inherit
    the vendor's unrelated BME clock/power work.
+   **Stage 2 correction from OpenIPC/linux#567:** if capture selects the
+   sensor pixel clock, establish that running clock before *any* capture
+   register access, including reads/reset: without it, the bus stalls
+   permanently. Reconcile this hardware prerequisite with sink-before-
+   upstream frame/DMA ordering; they are not the same operation.
 2. **Clock and configure sensor.** XCLK uses CMOS PLL2/divider at `+0x70`,
    not the ISP/VCAP divider at `+0x7c`. Use the sensor's verified software-reset
    and timing order, with delays and I2C error handling; ID is an 8-bit-index
@@ -181,12 +191,17 @@ because statistics-off and LUT-bypass intentionally simplify that sequence.
    crop, blanking, black offsets/precision, fixed WB/unity green/post-gains,
    CC identity or measured fixed CC, and conversion matrix. Set YCbCr422
    destination format. Keep optional processing bypassed.
-5. **Arm capture.** Negotiate 1280x720 (no width-minus-two). Program both
+5. **Arm capture.** Negotiate 1280x720; verify the ISP route's two-pixel
+   line-margin requirement instead of blindly removing the direct-sensor
+   width-minus-two workaround. Program both
    needed source-window selectors to local-video **2**, maintaining the
    desired range and video-port selector; apply the same selection in
    per-frame list writes. Use stock `SRCIF=0x00080000`, cap0 PCLK selection 0
    and non-inverted CAPCLK. Initialize output DMA packed422/burst/pitch from
-   the capture driver, not the stock planar path. Keep frame destinations
+   the capture driver, not the stock planar path. Only access capture with
+   a running input clock. OpenIPC/linux#567 requires two pixels beyond
+   the active window on the direct-sensor route; measure whether the same
+   margin is needed for 1280-wide ISP input. Keep frame destinations
    owned by capture and all lists valid before enabling input.
 6. **Stream in a controlled order.** Latch capture state and enable its
    reception before ISP CAPTURE_EN/sensor release. ISP enable's rising edge

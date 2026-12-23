@@ -85,19 +85,19 @@ sh -n tv-ip862ic/tools/bbt-build.sh tv-ip862ic/tools/bbt-smoke.sh
 QEMU/ISP modeling evaluation and general conversion of the historical Windows
 loader tools were not part of the original build/boot/test task.
 
-## QEMU decision added by Stage 1 (2026-12-23)
+## QEMU decision corrected by Stage 2 (2026-12-23)
 
-**measured**, emulation only: scrubbed stock flash boots in qemu-bench and
-logs ordered ISP initialization with `-d unimp`, without a source patch.
-An 8-bit-index sensor stub also captures OV9710 I2C writes. The available
-`ov9715` catalogue entry is not equivalent: its index width and ID-register
-location differ. **vendor code**, open QEMU: the existing generic sensor
-device can be configured correctly on the command line.
+Stage 1's `d59fea7` clone was outdated. A separate clean clone at qemu-bench
+`b50d2a638d01` builds successfully and includes `gm-isp210` and
+`sensor=ov9710`. **measured**, emulation only: our current branch kernel
+boots and reads sensor ID `0x97 0x11`; a private stock flash copy runs with
+`-global gm-sys8126.chip-id=0x81262200` and an advancing ISP frame counter.
+Upstream's GM8126 regression script finishes with zero failures.
 
-**measured**, emulation only: the ISP is unimplemented, reads return zero,
-read-modify-write values lose state, and it produces no frames/IRQs.
-**guess**, planning decision: use QEMU for init-order/control research, not
-Stage 3 DMA/sync/image acceptance. Keep the hardware RAM-boot loop above as
-the acceptance environment. Reproduction, counts, limitations and the
-hardware-test unknowns are in
-[Stage 1 architecture](stage-1-architecture.md) and its companion register map.
+Use current QEMU for probe, I2C, interrupts, statistics, exposure and
+capture-flow testing. **vendor code**, open-source model inspection: it
+does not enforce the CAP `+0x3c` path source selector or implement the
+ISP's image-processing-register effects. Routing and real image/DMA/sync
+acceptance still use the RAM-only hardware loop. See
+[Stage 1 architecture, section 5](stage-1-architecture.md#5-qemu-result-and-stage-0-decision)
+for exact versions, reproduction, measurements and historical trace scope.
