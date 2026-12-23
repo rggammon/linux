@@ -26,6 +26,10 @@
 #define PMU_PLL2		0x34
 #define   PLL2_MUL		GENMASK(11, 3)
 #define   PLL2_DIV		GENMASK(16, 12)
+#define PMU_CMOS_DIV		0x70
+#define   CMOS_DIV_SHIFT		24
+#define PMU_OUTPUT		0x6c
+#define   OUTPUT_CMOS_SHIFT	17
 #define PMU_DIV			0x78
 #define   DIV_SSP0		GENMASK(5, 0)
 #define   DIV_SSP2_SHIFT	12
@@ -72,6 +76,60 @@ static const struct {
 static unsigned long pll(u32 mul, u32 div)
 {
 	return GM8126_OSC / (div ?: 1) * mul;
+}
+
+static struct clk_hw *__init gm8126_register_cmos(void __iomem *base)
+{
+	static const char * const parents[] = { "pll2", "cmos_osc" };
+	struct clk_hw *osc, *mux, *div, *gate, *out;
+
+	osc = clk_hw_register_fixed_rate(NULL, "cmos_osc", NULL, 0,
+					 GM8126_OSC);
+	if (IS_ERR(osc))
+		return osc;
+
+	mux = clk_hw_register_mux(NULL, "cmos_mux", parents,
+				  ARRAY_SIZE(parents), 0, base + PMU_CLKSEL,
+				  11, 1, 0, &gm8126_gate_lock);
+	if (IS_ERR(mux)) {
+		out = mux;
+		goto unregister_osc;
+	}
+
+	div = clk_hw_register_divider(NULL, "cmos_div", "cmos_mux",
+				      CLK_SET_RATE_PARENT | CLK_SET_RATE_GATE,
+				      base + PMU_CMOS_DIV, CMOS_DIV_SHIFT, 6,
+				      CLK_DIVIDER_ROUND_CLOSEST,
+				      &gm8126_gate_lock);
+	if (IS_ERR(div)) {
+		out = div;
+		goto unregister_mux;
+	}
+
+	gate = clk_hw_register_gate(NULL, "cmos_gate", "cmos_div",
+				    CLK_SET_RATE_PARENT, base + PMU_GATE_APB,
+				    26, CLK_GATE_SET_TO_DISABLE,
+				    &gm8126_gate_lock);
+	if (IS_ERR(gate)) {
+		out = gate;
+		goto unregister_div;
+	}
+
+	out = clk_hw_register_gate(NULL, "cmos", "cmos_gate",
+				   CLK_SET_RATE_PARENT, base + PMU_OUTPUT,
+				   OUTPUT_CMOS_SHIFT, 0, &gm8126_gate_lock);
+	if (!IS_ERR(out))
+		return out;
+
+	clk_hw_unregister_gate(gate);
+unregister_div:
+	clk_hw_unregister_divider(div);
+unregister_mux:
+	clk_hw_unregister_mux(mux);
+unregister_osc:
+	clk_hw_unregister_fixed_rate(osc);
+
+	return out;
 }
 
 static void __init gm8126_clk_init(struct device_node *np)
@@ -162,6 +220,11 @@ static void __init gm8126_clk_init(struct device_node *np)
 					     gm8126_gates[i].bit,
 					     CLK_GATE_SET_TO_DISABLE,
 					     &gm8126_gate_lock);
+	data->hws[GM8126_CLK_CMOS] = gm8126_register_cmos(base);
+	if (IS_ERR(data->hws[GM8126_CLK_CMOS]))
+		pr_err("%pOF: failed to register CMOS clock: %ld\n", np,
+		       PTR_ERR(data->hws[GM8126_CLK_CMOS]));
+
 	of_clk_add_hw_provider(np, of_clk_hw_onecell_get, data);
 }
 CLK_OF_DECLARE(gm8126, "grainmedia,gm8126-pmu", gm8126_clk_init);
