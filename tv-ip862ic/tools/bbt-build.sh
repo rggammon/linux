@@ -8,6 +8,7 @@ test -z "$(git status --porcelain --untracked-files=no)"
 exec 9>/mnt/scratch/geoduck-tmp/bbt-build.lock
 flock -n 9
 out=$(mktemp -d /mnt/scratch/geoduck-tmp/bbt-build.XXXXXXXX)
+export TMPDIR="$out"
 {
     make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- W=1 -j4 \
         zImage modules grainmedia/gm8126-tv-ip862ic.dtb
