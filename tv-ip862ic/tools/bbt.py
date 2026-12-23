@@ -122,7 +122,7 @@ class Camera:
                       if line.startswith("/dev/mmcblk0p1 ")), None)
         if mount is None:
             present = self.shell.run("if test -b /dev/mmcblk0p1; then echo BBT_SD; fi")
-            if "BBT_SD" not in present:
+            if not re.search(r"(?m)^BBT_SD$", present):
                 return
             mount = "/tmp/bbt-sd"
             self.shell.run("mkdir -p /tmp/bbt-sd")
@@ -150,7 +150,6 @@ class Camera:
                 return
             if baud == 38400 and STOCK.search(out):
                 self.state = "stock"
-                self.shell.run("stty -echo")
                 self.check_sd()
                 self.shell.send("reboot")
                 self.catch_uboot()
