@@ -15,7 +15,7 @@ out of this tree; tools read logins from a local `secrets.local`
 | Path | Contents |
 | ---- | -------- |
 | `notes/` | Register dumps, boot/loader notes, board wiring, OpenIPC issue/PR texts |
-| `tools/` | Python helpers (pyserial, paramiko for `oipcssh`). Written on Windows: `COM10` and `C:\geoduck\secrets.local` are hard-coded (Stage 0 makes them configurable) |
+| `tools/` | Python helpers (pyserial, paramiko for `oipcssh`). Use portable `bbt.py` for the Linux build/boot/test loop; older tools still have Windows defaults |
 | `emulator/` | OpenIPC qemu-bench patch and test for the vendor BurnIn rescue path |
 
 Key notes:
@@ -33,6 +33,9 @@ Tools:
 
 | Tool | Use |
 | ---- | --- |
+| `bbt.py` | Linux build -> TFTP RAM boot -> smoke/custom test -> logs -> verified stock recovery; `--help` for CLI/env overrides |
+| `bbt-smoke.sh` | MCP200 `/dev/video0` + OV9710 ID at I2C bus 0, address 0x30 |
+| `bbt-build.sh` | SSH build recipe used by `bbt.py` on geoduck-tools only |
 | `serialcon.py` | Log a serial console to a file |
 | `tftp-serve.py` | Minimal TFTP server: `tftp-serve.py <dir> [bind-ip]` |
 | `ouboot-ram.py`, `ramboot.py` | Catch U-Boot and RAM-boot a kernel/initramfs over TFTP |

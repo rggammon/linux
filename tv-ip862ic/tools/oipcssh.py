@@ -4,15 +4,14 @@
     cam = Cam('192.168.50.97')
     print(cam.run('dmesg | tail'))
 
-Uses the throwaway root password in %TEMP%\\openipc-ramboot-pw.txt (set by
-oipcshell.py on first serial login).
+Uses the throwaway password file configured by oipcshell.py (CAM_RAM_PASSWORD,
+default ~/camlogs/openipc-ramboot-pw.txt).
 """
-import os
 import sys
 
 import paramiko
 
-PWFILE = os.path.join(os.environ.get("TEMP", "."), "openipc-ramboot-pw.txt")
+from oipcshell import PWFILE
 
 
 class Cam:

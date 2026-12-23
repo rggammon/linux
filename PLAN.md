@@ -66,6 +66,30 @@ Set up 2026-12-23 on blobfish:
   `reboot` -> catch U-Boot -> `setenv serverip` -> TFTP `uImage.gm8126-base` ->
   CRC32 check -> `run boot_vendor` back to stock. Passed 2026-12-23 (1.1 MiB/s,
   CRC `c450af11`).
+- **Build -> boot -> test:** `python3 tv-ip862ic/tools/bbt.py` builds on
+  geoduck-tools, verifies/stages SHA256-checked images and modules under
+  `/srv/tftp`, RAM-boots, runs `bbt-smoke.sh`, collects console + dmesg, and
+  reboots to stock (serial prompt, ping and HTTP 200 required). `--no-build`
+  reuses only verified artifacts from the current branch HEAD; `--test script.sh`
+  replaces the smoke test. Both clones must have the same committed HEAD.
+  Run `sg dialout -c 'python3 tv-ip862ic/tools/bbt.py'` if the current login
+  predates the `dialout` group change; no root execution is needed.
+  - CLI/env: `--port`/`CAM_PORT`, `--server-ip`/`CAM_SERVER_IP`,
+    `--camera-ip`/`CAM_IP`, `--build-host`/`CAM_BUILD_HOST`,
+    `--tftp-dir`/`TFTP_DIR`, `--log-dir`/`CAM_LOGS`.
+  - Private logs: `~/camlogs/bbt-YYYYmmdd-HHMMSS/` (`build.log`,
+    `console.log`, `dmesg.log`, build manifest and success result). Never commit
+    raw logs: boot output contains board identifiers. First-login RAM password:
+    `CAM_RAM_PASSWORD`, default `~/camlogs/openipc-ramboot-pw.txt`, mode 0600;
+    password exchanges are not recorded.
+  - Exact kernel suffix is retained: modules go under `/lib/modules/$(uname -r)`.
+    Host `modules_install` supplies dependency indexes; the RAM rootfs has no
+    `depmod`. I2C chardev is built in. No need to alias `/lib/modules/7.3.9`.
+  - Checks/unmounts the SD partition before reboot, including an otherwise
+    unmounted card (temporarily mounted read-only). An `openipc/BOOT` flag or SD
+    check error fails the cycle; recovery explicitly selects `boot_vendor`
+    rather than deleting the flag. Silent/unrecognized console asks for a
+    power-cycle (noninteractive runs fail with that instruction).
 - **serverip:** the camera's flashed U-Boot env has `serverip=192.168.50.70`
   (the old Windows lab host). Either give the lab host that address, or each
   session run `setenv serverip <lab-host-ip>` **without `saveenv`**.
@@ -73,7 +97,9 @@ Set up 2026-12-23 on blobfish:
   (`tools/`: `ramboot.py`, `ouboot-ram.py`, `oipcshell.py`, `serialcon.py`,
   `tftp-serve.py`, `camlib.py`, `stock-checks.py`, ...). They were written on
   Windows: port names (`COM10`) and the secrets path (`C:\geoduck\secrets.local`)
-  are hard-coded. Making them take `--port`/env vars is a Stage 0 task.
+  are hard-coded in the legacy tools. Use `bbt.py` for the portable loop;
+  `oipcshell.py`/`oipcssh.py` now share a configurable password path. The old
+  loader tools are historical and are not used by this loop.
 - Secrets (camera web/telnet logins) are in the owner's private `secrets.local`
   (not in this tree). Never paste them into issues, commits or logs that leave
   the lab. The stock web-CGI survey and security notes also stay private.
@@ -85,6 +111,10 @@ Set up 2026-12-23 on blobfish:
 - Kernel tree: `/mnt/scratch/geoduck-tmp/oipc-linux`, branch `gm8126-tv-ip862ic`,
   `.config` from `/mnt/scratch/geoduck-tmp/config-321-2`.
 - Scripts copied from Windows need CRLF -> LF (`dos2unix`).
+- `bbt-build.sh` uses the existing `.config` and `-j4`, checks the branch/HEAD and
+  tracked cleanliness, and serializes builds with `flock`. Its new output and
+  module staging directories are `/mnt/scratch/geoduck-tmp/bbt-build.*`;
+  it does not touch the older untracked artifacts in the kernel tree.
 
 ### Build
 
@@ -113,6 +143,7 @@ Flash layout today: OpenIPC nsboot + our U-Boot (rggammon/u-boot
   but our kernel is `7.3.9-g<sha>`; unpack `modules.tgz` over `/` with
   `gunzip -c modules.tgz | tar x` (BusyBox tar has no `-z`). OpenIPC's automount
   mounts the SD card read-write: `umount /dev/mmcblk0p1` before pulling power.
+  Preserve the host-generated `modules.dep`/aliases: there is no target `depmod`.
 - **Back to stock:** `reboot` or power-cycle (no SD flag -> vendor).
 - Stock reboot from the web UI: `/config/system_reboot.cgi?reboot=go` (digest auth).
 
@@ -306,7 +337,7 @@ sub-device, registers match the stock dump after stream-on.
 
 | Stage | Status | Notes |
 |---|---|---|
-| 0 Lab and tools | in progress | blobfish lab host set up, TFTP smoke test passes; left: port older tools off `COM10`/Windows paths, qemu check, build-boot-test loop |
+| 0 Lab and tools | loop working; QEMU check deferred | Linux `bbt.py`: branch-HEAD build, RAM boot, matching modules, MCP200 + OV9710 ID smoke, logs, automatic stock recovery verified 2026-12-23. See `tv-ip862ic/notes/stage-0-build-boot-test.md`. Legacy loader tools remain historical; QEMU evaluation is separate work. |
 | 1 Data path | not started | |
 | 2 Sensor + DTS | not started | |
 | 3a ISP plumbing | not started | |

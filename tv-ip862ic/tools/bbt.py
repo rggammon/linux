@@ -88,7 +88,7 @@ class Camera:
 
     def probe(self, baud, timeout=3):
         self.shell.s.baudrate = baud
-        self.shell.s.write(b"\r")
+        self.shell.s.write(b"\x03\r")
         try:
             return self.read([UBOOT, STOCK, PROMPT, LOGIN, b"Hit Ctrl-C"], timeout)
         except TimeoutError:
