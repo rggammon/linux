@@ -18,7 +18,7 @@ CAP or PMU. Use the private split datasheet's `registers.tsv` and chapter
 | Raw interface | `+0x14=0x00000e21`: Bayer BG, 10-bit, H high-valid, V high-sync. | Preserve stock orientation/phase and raw input tuple. | **measured** H/Q + **datasheet** 20.4.2.6, pp604-605. |
 | Geometry | `+0x20=0x03200500`, `+0x24=0x00280000`, `+0x28=0x02d00500`, `+0x30=0x02d00500`, `+0x34=0`, `+0x38=0x02d00500`. | 1280x800 source -> (0,40) 1280x720 active -> same-size target/crop. | **measured** H/Q + **datasheet** 20.4.2.8-14, pp606-608. |
 | Blanking | `+0x2c=0x000800a0`; `+0xec=0x01000100` stock. | Keep these distinct from sensor's line period/HTP1690. | **measured** H; `+0x2c` also Q/V; **datasheet** 20.4.2.11/52, pp607/624. |
-| Sensor fixed 3A state | I2C `0x13=0` in initialization; stock day sensor gain `0x00=0x09`, exposure `0x16/0x10=0x03/0x35`, extension `0x2e/0x2d=0/0`. | **guess**: use known fixed exposure/gain as a starting point, adjust for lighting through sensor controls; do not copy a running register dump as an ordered reset program. | **measured** H; **vendor code** V exposure/gain setters and Q initialization transactions. |
+| Sensor fixed 3A state | I2C `0x13=0`; stock day gain `0x00=0x09`, exposure `0x16/0x10=0x03/0x35`. Initialization has extension `0x2e/0x2d=0/0`, but the real day dump has `0/8`; Stage 2 fixed mode intentionally leaves zero. | Use verified fixed exposure/gain and initialization order, not a running-dump replay. Sensor XCLK is independent 24 MHz, as established in Stage 2. | **measured** H/Q and [Stage 2](stage-2-sensor.md), cross-checked against compatible GPL OV9712 code. |
 | Manual black level | `+0x58`: four byte offsets R/B/Gr/Gb. Stock `0x03030303`; `+0x50[17:16]=2` precision selection. | Manual offsets; ABLC bit 2 off. | **measured** H/Q; **vendor code** `hal_isp_set_ob_offset`; **datasheet** 20.4.2.18/20, pp610-611. |
 | Fixed WB | `+0x90`: raw B/R Q2.10 gains; stock `0x07d404a4` = B2004/R1188. `+0x94=0x04000400` green unity. `+0x98=0x04000400`, `+0x9c=0x400` RGB post-gains unity. | Fixed raw gains, no AWB engine. Unity=1024, not 1. | **measured** H; **vendor code** `hal_isp_set_raw_gain/rgb_gain`; **datasheet** 20.4.2.31-34, pp615-616. |
 | Demosaic / color correction | CC matrix `+0xa0..+0xb4`, two signed 12-bit Q1.10 coefficients per first word of each row, third coefficient/offset in second word. Demosaic has no separate enable in the documented function word. | Explicit identity CC for a neutral diagnostic, or the measured fixed CC below for the board lens/sensor. No dynamic gain linkage initially. | **datasheet** 20.4.2.35-40, pp617-618; **vendor code** V; proposed simplification **guess**. |
@@ -178,8 +178,10 @@ because statistics-off and LUT-bypass intentionally simplify that sequence.
    register access, including reads/reset: without it, the bus stalls
    permanently. Reconcile this hardware prerequisite with sink-before-
    upstream frame/DMA ordering; they are not the same operation.
-2. **Clock and configure sensor.** XCLK uses CMOS PLL2/divider at `+0x70`,
-   not the ISP/VCAP divider at `+0x7c`. Use the sensor's verified software-reset
+2. **Clock and configure sensor.** Stage 2 established independent 24 MHz
+   XCLK on the sensor board; neither SoC CMOS `+0x70` nor ISP/VCAP `+0x7c`
+   supplies it. Use clock references and software standby, not the SoC gate.
+   Use the sensor's verified software-reset
    and timing order, with delays and I2C error handling; ID is an 8-bit-index
    read. Set fixed exposure/gain, sensor auto controls off and stock
    orientation. Do not toggle unknown reset/PWDN pins.

@@ -16,8 +16,12 @@ sg dialout -c 'python3 tv-ip862ic/tools/bbt.py'
 `--no-build` reuses current-HEAD artifacts after checking SHA256.
 `--test script.sh` runs a replacement test; it must obey the same hardware
 safety rules. Default `bbt-smoke.sh` checks `uname -a`, loads `gm-mcp200`,
-requires `/dev/video0`, and reads OV9710 regs 0x0a/0x0b at bus 0/address 0x30.
-Expected ID is `0x97 0x11`. Default per-test timeout is 120 seconds.
+requires `/dev/video0`, and (since Stage 2) requires the TV-IP862IC board
+model and the bound OV9710 driver's verified ID `0x97 0x11` at bus 0,
+address `0x30`. It does not force I2C access against a bound/suspended
+sensor. Builds use W=1 and a scratch TMPDIR for compiler helpers.
+Default per-test timeout is 120 seconds. See [Stage 2](stage-2-sensor.md)
+for the corrected independent 24 MHz clock and mode/GPIO validation.
 
 See `bbt.py --help` and PLAN "Lab host" for CLI/env overrides. No stock web
 credentials are needed; stock recovery is confirmed by serial, ping and

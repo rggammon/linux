@@ -119,14 +119,17 @@ Set up 2026-12-23 on blobfish:
 ### Build
 
 ```sh
-make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- -j4 zImage modules grainmedia/gm8126-ipcam.dtb
-cat arch/arm/boot/zImage arch/arm/boot/dts/grainmedia/gm8126-ipcam.dtb > zImage-dtb
+make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- W=1 -j4 \
+    zImage modules grainmedia/gm8126-tv-ip862ic.dtb
+cat arch/arm/boot/zImage arch/arm/boot/dts/grainmedia/gm8126-tv-ip862ic.dtb > zImage-dtb
 mkimage -A arm -O linux -T kernel -C none -a 0x8000 -e 0x8000 -n gm8126 -d zImage-dtb uImage.gm8126
 make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- INSTALL_MOD_PATH=$PWD/modstage modules_install
 tar -C modstage -czf modules.tgz lib/modules
 ```
 
-(Swap the DTB for the TV-IP862IC board DTS once Stage 2 adds it.)
+`bbt.py` uses this board DTB, W=1, scratch compiler temporaries and the
+bound sensor's verified ID. Required config and validation caveats are in
+`tv-ip862ic/notes/stage-2-sensor.md`.
 
 ### Boot (RAM only; nothing is written to flash)
 
@@ -175,7 +178,7 @@ Flash layout today: OpenIPC nsboot + our U-Boot (rggammon/u-boot
 |---|---|
 | SoC | GM8126 (FA626TE, reports as GM8128 in places), 128 MiB DDR |
 | Flash | 16 MiB MX25L12845E NOR |
-| Sensor | OV9710, I2C bus 0, 7-bit `0x30`, ID `0x97 0x11`, raw Bayer 10-bit parallel, 1280x800 |
+| Sensor | OV9710, I2C bus 0, 7-bit `0x30`, ID `0x97 0x11`, raw Bayer 10-bit parallel, 1280x800; independent 24 MHz sensor-board oscillator, not SoC CMOS output (Stage 2 hardware test) |
 | PTZ MCU | I2C bus 0, 7-bit `0x13` (stock code uses 8-bit `0x26`); reg `0x00`; LEDs reg `0x3B` bits 0/2 |
 | ISP210 | `0x92300000` (datasheet Ch. 20) |
 | Capture | `0x90B00000` (cap0), `0x90C00000` (cap1) |
@@ -183,7 +186,7 @@ Flash layout today: OpenIPC nsboot + our U-Boot (rggammon/u-boot
 | H.264 (MCP200) | `0x94000000` |
 | BME | `0x92D00000` (don't read raw) |
 | GPIO0 | `0x99400000`; IR-cut: pin 20 direction, pin 6 drive enable (pulse ~2 s); LED pin 22 (active-low); buttons 27 reset / 28 WPS / 29 DI (active-low); **pin 19 = reset, keep high** |
-| PMU | `0x99000000`; pin-mux PMU `0x60` mask `0x3FE3F` <- `0x15000`, PMU `0x50` bits 11:10 cleared; stock logs "cmos clk out 24545454 Hz" |
+| PMU | `0x99000000`; stock GPIO mux mask `0x3FE3F` <- `0x15000`; board DTS uses `0x3FE00` and preserves GPIO19/IR-cut muxes. Stock's "cmos clk out 24545454 Hz" programs an unused SoC output, not sensor XCLK. |
 | WDT | IRQ 16, rising edge (merged, OpenIPC/linux#837) |
 | Light sensor | SAR ADC |
 
@@ -275,6 +278,7 @@ and a script returns the camera to stock afterwards.
   link"), BurnIn `isp/` + `VideoCapture/`, stock register dumps, the qemu model.
 - Sensor bus: 10-bit raw parallel? sync mode, pixel clock source (PMU divider
   for "cmos clk out 24545454 Hz"), reset/power-down GPIOs (if any).
+  Stage 2 overturned the SoC-clock inference: X1 supplies independent 24 MHz.
 - Compare the GM vendor stack (fisp0 + gm_ae/gm_awb + cfg) with Anyka
   `ak39_isp2` (entities, buffers, how tuning is loaded, control interface) and
   with how `gm-cap020` is structured today.
@@ -294,8 +298,9 @@ drawn in the inspected figures and needs a RAM-boot selector test.
 CAP +0x3c path source selectors must change from 1 (`0x4140`) to 2
 (stock `0x8180`), including per-frame list writes; changing only +0x44
 embedded-sync bit is insufficient. Stock SRCIF is `0x00080000`, and vendor
-code selects cap0 PMU +0x28[21:20]=0. Sensor XCLK is PLL2 / CMOS divider at
-PMU +0x70[29:24], not the ISP/VCAP MCLK divider at +0x7c[15:12].
+code selects cap0 PMU +0x28[21:20]=0. Stage 2 hardware testing established
+independent 24 MHz sensor XCLK: neither SoC CMOS divider +0x70[29:24] nor
+ISP/VCAP MCLK divider +0x7c[15:12] supplies it on this board.
 The ISP's own YUV/raw image DMA is a datasheet-supported, untested diagnostic
 fallback, not a decision to replace capture ownership.
 
@@ -308,10 +313,12 @@ fallback, not a decision to replace capture ownership.
   initially; test pattern only after its sensor control is verified.
   No invented reset/PWDN GPIO: wiring is unknown, vendor uses software reset.
 - Board DTS `gm8126-tv-ip862ic.dts`: sensor at 0x30 on i2c0, clocks, pin-mux,
-  LED, buttons, IR-cut, watchdog; MCU at 0x13 as a placeholder node.
+  LED, buttons, IR-cut line names, watchdog; MCU at 0x13 as a comment only.
   Audit the direct-YUV reference cap pinctrl against Bayer pad functions.
-  Model CMOS XCLK independently of ISP/VCAP MCLK and preserve GPIO0 pin 19.
-  Describe sensor -> ISP -> capture endpoints; the later ISP crop is
+  Use the independent 24 MHz sensor-board oscillator; do not claim the
+  SoC CMOS output or its pad. Preserve GPIO0 pin 19.
+  Describe the sensor output endpoint; add ISP/capture links in Stage 3.
+  Cap0 remains disabled. The later ISP crop is
   (0,40)/1280x720, not a sensor 720p crop.
 - Draft PR (board DTS can go first: LED/buttons/IR-cut are useful alone).
 
@@ -319,6 +326,17 @@ fallback, not a decision to replace capture ownership.
 writes are checked against stock facts, and the sensor format is correct.
 Media/subdev-node visibility requires the bridge registration in Stage 3a;
 do not require a capture node or a picture from the sensor driver alone.
+
+**Completed 2026-12-23:** 24 MHz fixed-day-mode/board validation, all 256
+sensor readbacks, controls, standby/clock-reference cleanup, injected error,
+rebind, Ethernet/MCP200, rear WPS LED and Reset. GPIO19's mux was preserved;
+the pin is reserved/input-high and IR-cut pins are not driven.
+Owner deferred WPS-switch testing and accepted unused night-only `0x7e`
+as unconfirmed. CMOS commits are removed from this series and retained on
+`gm8126-cmos-clock`; full old-series backup is
+`gm8126-tv-ip862ic-before-clock-fix`. Sources, FCC board facts, measured
+clock discriminator and baseline validation caveats:
+`tv-ip862ic/notes/stage-2-sensor.md`.
 
 ### Stage 3a: ISP subdev and capture-link plumbing
 
@@ -413,7 +431,7 @@ QEMU flow tests do not replace hardware routing/frame/DMA acceptance.
 |---|---|---|
 | 0 Lab and tools | loop working; current QEMU verified | Linux `bbt.py` recovery loop verified 2026-12-23. Separate qemu-bench `b50d2a638d01` builds; our kernel boots with `sensor=ov9710`, stock runs with chip ID `0x81262200`, and GM8126 regressions pass. Probe/I2C/IRQ/statistics/exposure/capture flow are testable; CAP source selection and ISP image-register behavior still need hardware. |
 | 1 Data path | research complete; hardware discriminators recorded | Capture frame DMA / ISP statistics DMA established; local-video link strongly supported, needs selector test. Separate sync alone is insufficient: CAP +0x3c source 2 is key. All 24 cfg sections mapped (corrected count), ordered init, statistics sizes, ISP-DMA fallback assessment and Anyka comparison in both Stage 1 notes. No driver changes, hardware access or issue posts. |
-| 2 Sensor + DTS | not started | |
+| 2 Sensor + DTS | 24 MHz fixed-day-mode hardware validation complete; WPS deferred | Independent oscillator confirmed with SoC clock gated; CMOS commits moved to side branch. ID/1280x800 BGGR10, controls, full register comparison, standby/error/rebind, Ethernet/MCP200, rear WPS LED and Reset verified; GPIO19 preserved. Owner deferred physical WPS test and unused night-only `0x7e`; see Stage 2 note for sources/validation caveats. |
 | 3a ISP plumbing | not started | |
 | 3b First frame | not started | |
 | 4 divinus | not started | |

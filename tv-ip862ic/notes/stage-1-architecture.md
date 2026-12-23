@@ -119,12 +119,12 @@ media-bus code as an electrical specification of the undocumented link.
 
 | Owner | Registers/clocks/IRQs | Evidence and constraints |
 | --- | --- | --- |
-| OV9710 subdev | I2C0 `0x30`, sensor mode/exposure/gain/orientation; CMOS XCLK consumer | **guess**, based on V and the existing PLAN; no unverified reset/PWDN GPIO. |
+| OV9710 subdev | I2C0 `0x30`, sensor mode/exposure/gain/orientation; independent 24 MHz sensor-board oscillator consumer | **measured**, Stage 2 clock-off/ID/write/restore test and timing/FCC evidence; see [Stage 2](stage-2-sensor.md). No unverified reset/PWDN GPIO. |
 | ISP subdev | `0x92300000` control, LUTs through at least `+0x7ffc`, ISP software reset; PMU power `+0x0c[12]`, ISP gate `+0x38[21]`; ISP IRQs 27 misc, 28 statistics, 30 frame | **datasheet** (Ch. 20; PMU 4.4.2.4/10, pp111/117) + **measured** H + **vendor code** V. Frame IRQ need not be active in the capture-backed mode. |
 | ISP subdev, later | Statistics DMA allocations and their lifetime/cache synchronization | **guess**: DMA API on the ISP device, no exported frame queue merely to collect statistics. |
 | Capture bridge | `0x90b00000`, source selectors, capture geometry, output packing, frame lists, vb2 buffers; IRQ32; cap0 HCLK/pixel gates `PMU +0x38[23,25]`, cap0 PCLK mux `+0x28[21:20]` | **measured** C/H + **datasheet** Ch. 19 / PMU 4.4.2.7/10, pp114/117. **guess**: extend the existing bridge, do not add a competing frame-DMA owner. |
-| Shared PMU clock provider | CMOS XCLK mux/divider/gate; shared ISP/VCAP MCLK divider `+0x7c[15:12]` | **guess**: single ownership/reference counting; do not let capture, sensor and ISP independently restore whole PMU words. L currently lacks these complete ISP/capture clock resources. |
-| Board pinctrl | Bayer data/reference pins, CMOS clock output pad; unrelated GPIO muxes separately | **guess**: derive a board-specific state; do not reuse the OV7725 cap pin state without checking PMU `+0x50/+0x54/+0x58`. |
+| Shared PMU clock provider | Shared ISP/VCAP MCLK divider `+0x7c[15:12]`; SoC CMOS output is separate and unused by this board's sensor | **guess**, ownership: keep shared resources under single ownership/reference counting, not whole-word restores. **measured**, Stage 2: the board does not consume SoC CMOS. |
+| Board pinctrl | Bayer data/reference pins and unrelated GPIO muxes; no SoC CMOS output pad | **datasheet** pad fields plus Stage 2 implementation/readback; do not reuse the OV7725 direct-YUV state. |
 | Scaler / encoder | `0x92400000` / `0x94000000`, separate driver-owned DMA/IRQs | **datasheet** Ch. 22/13. Not ISP-subdev register space. |
 
 **guess**: the capture bridge should create/register the media device,
@@ -183,17 +183,18 @@ tested. The request here does not authorize rewriting the existing driver.
 | I2C is 7-bit `0x30`, 8-bit register indices, ID `0x0a/0x0b=0x97/0x11`. | **measured** H and Stage 0 smoke. |
 | ISP `+0x14=0x0e21`: 10-bit, Bayer type 2 (BG), H active-high **valid**, V active-high **sync**. This is not the capture reference tuple. | **measured** H + **datasheet** 20.4.2.6, pp604-605. |
 | Sensor input 1280x800; ISP takes 1280x720 at (0,40), produces 1280x720 without scale. | **measured** H, `+0x20/+0x24/+0x28/+0x30/+0x38`. |
-| Sensor XCLK is PLL2 CMOS clock: `PMU +0x28[11]=0`, `+0x70[29:24]` divider, `+0x3c[26]=0` gate, `+0x58[1:0]=2` pad mux, `+0x6c[17]=1` output enable. At stock PLL2=540 MHz, divide by 22 gives 24,545,454 Hz (divider field 21). | **vendor code** V, `fisp_ov9710:sensor_dev_construct+0x54..+0xec`; **datasheet** PMU 4.4.2.7/11/16/20/21, pp114/119/132/144/146; **measured** H boot reports that rate. Not an oscilloscope measurement. |
-| `PMU +0x7c[15:12]` divides PLL1 for ISP/VCAP MCLK. It is **not** the sensor's 24.545 MHz XCLK divider. | **datasheet** 4.4.2.24, p148. |
+| Actual sensor XCLK is the independent 24 MHz oscillator X1 on PT2022S, not the SoC CMOS output. | **measured**, Stage 2: eight ID reads and restored gain write succeed with `+0x3c[26]=1`, `+0x6c[17]=0`; **FCC** X1 and public/timing evidence in [Stage 2](stage-2-sensor.md). The earlier wire-clock inference is superseded. |
+| The vendor programs the SoC CMOS output using `+0x28[11]=0`, `+0x70[29:24]`, `+0x3c[26]`, `+0x58[1:0]=2`, `+0x6c[17]` and logs 540 MHz / 22 = 24,545,454 Hz. This does not establish a physical connection to this sensor. | **vendor code** V plus **datasheet** PMU 4.4.2.7/11/16/20/21 and **measured** H software log; Stage 2 shows the output is unnecessary for sensor I2C. |
+| `PMU +0x7c[15:12]` divides PLL1 for ISP/VCAP MCLK, not sensor XCLK. | **datasheet** 4.4.2.24, p148; independent board XCLK established in Stage 2. |
 | Stock sensor reports PCLK=42 MHz and HTP=1690. | **measured** H fresh boot; **measured**, QEMU corrected 8-bit sensor stub reproduces the same calculations. |
 | Sensor reset/PWDN wiring is not identified. Sensor module imports no GPIO API and starts with an I2C software reset (`0x12=0x80`), so no GPIO may be invented from an Anyka/OV9712 board example. | **vendor code** V; **measured**, Q sensor writes; external wiring remains **guess**. |
-| OpenIPC U-Boot `97b770c7` enables sensor clock output at `+0x6c[17]`, but explicitly powers ISP off (`+0x0c[12]=1`) and gates unused blocks. It does not initialize a working ISP pipeline. | **vendor code**, open U-Boot `arch/arm/mach-grainmedia/soc-gm8126.c:arch_cpu_init`. |
-| Sensor responds after RAM boot with no sensor driver; its supply/clock/reset state is therefore sufficient for I2C. Exact cold-boot XCLK rate, Bayer-pad state and provenance of every inherited mux are not established by that ID read. | **measured**, Stage 0; remaining handoff details **guess**. |
+| OpenIPC U-Boot `97b770c7` enables the SoC CMOS output at `+0x6c[17]`, but explicitly powers ISP off (`+0x0c[12]=1`) and gates unused blocks. It does not initialize a working ISP pipeline or prove that output feeds the sensor. | **vendor code**, open U-Boot `arch/arm/mach-grainmedia/soc-gm8126.c:arch_cpu_init`. |
+| Sensor responds after RAM boot with no driver, including with the SoC CMOS clock/output off. | **measured**, Stages 0/2. Sensor XCLK independence is now established; reset/PWDN wiring and actual Bayer bit alignment remain unconfirmed. |
 
-**guess**: Stage 2 should make the board's clock/pin state explicit, without
-toggling unverified reset/PWDN GPIOs. The existing generic cap pinctrl is for
-a direct YUV sensor and programs PMU `+0x50/+0x54`; these pads overlap the
-Bayer interface, so audit before assigning that state to the new pipeline.
+**measured**, Stage 2 correction: use the sensor-board 24 MHz fixed clock,
+not SoC CMOS, and never toggle unverified reset/PWDN GPIOs. The board has
+its own Bayer input state and claims no SoC clock-output pad. The generic
+cap pinctrl is for direct YUV and must not overwrite those Bayer functions.
 GPIO0 pin 19 is not a sensor reset candidate and must never be driven low.
 
 ## 4. ISP DRAM needs and minimum picture
@@ -415,7 +416,7 @@ low, room-image publication or unreviewed GPIO toggles.
 | Unknown | Evidence so far | Discriminating hardware test |
 | --- | --- | --- |
 | Exact local-video input wiring and relevance of SRCIF on that route | **guess**: ISP -> cap0 local bus is strongly supported, not diagram-proven. | RAM boot fixed ISP with advancing ISP frame counter; compare capture source-window selector 1 vs 2, keeping DMA/geometry identical. Then vary only embedded-sync bit. Require completed buffers and correct image, not just interrupts. |
-| Pixel clock mux on this board / inherited state | **vendor code**: stock initializes cap0 selection 0; no paired real PMU snapshot collected here. | Read PMU `+0x28/+0x70/+0x7c`, power/gates and muxes on stock and after a cold U-Boot RAM boot; correlate with source/frame counters. Do not infer sensor XCLK from `+0x7c`. |
+| Capture pixel clock mux / inherited state | **vendor code**: stock initializes cap0 selection 0; sensor XCLK is independently established as 24 MHz in Stage 2. | Correlate capture mux/power/gates with real source/frame counters. Neither PMU `+0x70` nor `+0x7c` is the TV-IP862IC sensor's clock source. XCLK presence does not prove pixel-clock availability during standby. |
 | Exact Bayer-pad state and reset/PWDN wiring | **measured**: sensor responds; **vendor code**: no sensor GPIO reset path. | Compare read-only PMU/pad/GPIO state, then inspect board continuity if needed. No speculative GPIO scan. |
 | Bayer orientation and chroma order/range | **measured**: ISP expects BG; **datasheet**: contradictory swap prose/diagram. | Use a safe color target or sensor pattern only after its control is verified; inspect a privately retained frame with known colors; compare both chroma order interpretations offline. |
 | Minimum enabled block mask, ALBUM/DI and linked-list extensions | **guess**: bypassed optional blocks should work; stock ALBUM/DI tuple is empirical. | First reproduce stock routing/geometry with existing list machinery, then remove one optional behavior at a time; log errors, exact completed-byte count and repeated start/stop behavior. |
