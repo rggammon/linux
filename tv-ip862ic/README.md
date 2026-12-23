@@ -35,7 +35,7 @@ Tools:
 | ---- | --- |
 | `bbt.py` | Linux build -> TFTP RAM boot -> smoke/custom test -> logs -> verified stock recovery; `--help` for CLI/env overrides |
 | `bbt-smoke.sh` | TV-IP862IC DTB, MCP200 `/dev/video0`, OV9710 binding and driver-verified ID; no forced accesses to a runtime-suspended sensor |
-| `bbt-build.sh` | W=1 SSH build recipe for `gm8126-tv-ip862ic.dtb`, used by `bbt.py` on geoduck-tools only |
+| `bbt-build.sh` | W=1 SSH build recipe for `gm8126-tv-ip862ic.dtb`, with compiler temporaries under scratch; geoduck-tools only |
 | `serialcon.py` | Log a serial console to a file |
 | `tftp-serve.py` | Minimal TFTP server: `tftp-serve.py <dir> [bind-ip]` |
 | `ouboot-ram.py`, `ramboot.py` | Catch U-Boot and RAM-boot a kernel/initramfs over TFTP |
