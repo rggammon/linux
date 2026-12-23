@@ -47,10 +47,10 @@ class Shell:
     def send(self, line):
         # The GM8126 UART drops input when a whole line arrives at once.
         data = (line + "\r").encode()
-        for i in range(0, len(data), 8):
-            self.s.write(data[i:i + 8])
+        for byte in data:
+            self.s.write(bytes([byte]))
             self.s.flush()
-            time.sleep(0.01)
+            time.sleep(0.003)
 
     def login(self):
         self._login()

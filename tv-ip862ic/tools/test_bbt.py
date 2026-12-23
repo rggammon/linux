@@ -38,6 +38,18 @@ class ShellTests(unittest.TestCase):
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_sd_flag_is_not_removed_and_card_is_unmounted_on_failure(self):
+        camera = bbt.Camera.__new__(bbt.Camera)
+        camera.shell = unittest.mock.Mock()
+        camera.shell.run.side_effect = [
+            "/dev/mmcblk0p1 /mnt/usb vfat rw 0 0", RuntimeError("flag present"), ""]
+        with self.assertRaisesRegex(RuntimeError, "flag present"):
+            camera.check_sd()
+        self.assertEqual(camera.shell.run.call_args_list, [
+            unittest.mock.call("cat /proc/mounts"),
+            unittest.mock.call("test ! -e /mnt/usb/openipc/BOOT"),
+            unittest.mock.call("umount /dev/mmcblk0p1")])
+
     def test_test_failure_still_collects_dmesg(self):
         camera = bbt.Camera.__new__(bbt.Camera)
         camera.args = type("Args", (), {"test_timeout": 5})()
@@ -56,7 +68,7 @@ class RecoveryTests(unittest.TestCase):
         camera = bbt.Camera.__new__(bbt.Camera)
         camera.args = type("Args", (), {"camera_ip": "192.168.50.6"})()
         camera.shell = unittest.mock.Mock()
-        camera.shell.run.side_effect = RuntimeError("SD flag present")
+        camera.check_sd = unittest.mock.Mock(side_effect=RuntimeError("SD flag present"))
         camera.state = "openipc"
         camera.probe = unittest.mock.Mock(return_value=b"root@openipc-gm8126:~# ")
         camera.catch_uboot = unittest.mock.Mock()

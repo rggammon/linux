@@ -25,24 +25,6 @@ UBOOT = re.compile(rb"(?:^|\n)OpenIPC # *$")
 STOCK = re.compile(rb"(?:^|\n)# *$")
 LOGIN = re.compile(rb"login: *$")
 
-# Inspect even an unmounted card read-only; never remove a boot flag.
-CHECK_SD = r"""
-set -e
-sd_mount=$(awk '$1 == "/dev/mmcblk0p1" {print $2; exit}' /proc/mounts)
-if [ -n "$sd_mount" ]; then
-    test ! -e "$sd_mount/openipc/BOOT"
-    umount /dev/mmcblk0p1
-elif [ -b /dev/mmcblk0p1 ]; then
-    mkdir -p /tmp/bbt-sd
-    mount -o ro /dev/mmcblk0p1 /tmp/bbt-sd
-    flag=0
-    test ! -e /tmp/bbt-sd/openipc/BOOT || flag=1
-    umount /dev/mmcblk0p1
-    test "$flag" = 0
-fi
-""".strip()
-
-
 def command(args, **kwargs):
     return subprocess.check_output(args, text=True, **kwargs).strip()
 
@@ -134,6 +116,22 @@ class Camera:
             raise RuntimeError(f"U-Boot command failed: {line}\n{out}")
         return out
 
+    def check_sd(self):
+        mounts = self.shell.run("cat /proc/mounts")
+        mount = next((line.split()[1] for line in mounts.splitlines()
+                      if line.startswith("/dev/mmcblk0p1 ")), None)
+        if mount is None:
+            present = self.shell.run("if test -b /dev/mmcblk0p1; then echo BBT_SD; fi")
+            if "BBT_SD" not in present:
+                return
+            mount = "/tmp/bbt-sd"
+            self.shell.run("mkdir -p /tmp/bbt-sd")
+            self.shell.run("mount -o ro /dev/mmcblk0p1 /tmp/bbt-sd")
+        try:
+            self.shell.run(f"test ! -e {shlex.quote(mount + '/openipc/BOOT')}")
+        finally:
+            self.shell.run("umount /dev/mmcblk0p1")
+
     def get_uboot(self):
         for baud in (115200, 38400):
             out = self.probe(baud)
@@ -146,13 +144,14 @@ class Camera:
             if baud == 115200 and (PROMPT.search(out) or LOGIN.search(out)):
                 self.state = "openipc"
                 self.shell.login()
-                self.shell.run("sh -c " + shlex.quote(CHECK_SD), 30)
+                self.check_sd()
                 self.shell.send("reboot")
                 self.catch_uboot()
                 return
             if baud == 38400 and STOCK.search(out):
                 self.state = "stock"
-                self.shell.run("sh -c " + shlex.quote(CHECK_SD), 30)
+                self.shell.run("stty -echo")
+                self.check_sd()
                 self.shell.send("reboot")
                 self.catch_uboot()
                 return
@@ -211,7 +210,7 @@ class Camera:
         sd_error = None
         if self.state == "openipc":
             try:
-                self.shell.run("sh -c " + shlex.quote(CHECK_SD), 30)
+                self.check_sd()
             except (RuntimeError, TimeoutError) as error:
                 sd_error = error
                 print("SD safety check failed; recovering through explicit vendor boot", flush=True)
