@@ -1,0 +1,154 @@
+diff --git a/qemu/hw/gpio/gm-gpio.c b/qemu/hw/gpio/gm-gpio.c
+index f0da13b..1c57741 100644
+--- a/qemu/hw/gpio/gm-gpio.c
++++ b/qemu/hw/gpio/gm-gpio.c
+@@ -27,6 +27,7 @@
+ #include "qemu/log.h"
+ #include "qemu/module.h"
+ #include "qapi/error.h"
++#include "qapi/visitor.h"
+ #include "hw/irq.h"
+ #include "hw/qdev-properties.h"
+ #include "hw/sysbus.h"
+@@ -273,6 +274,35 @@ static void gm_gpio_reset(DeviceState *dev)
+     gm_gpio_update(s);
+ }
+ 
++/* Local test hook: "input" as a QOM property, so a monitor can press and
++ * release buttons at run time (qom-set <gpio> input 0xf7ffffff). */
++static void gm_gpio_prop_get_input(Object *obj, Visitor *v, const char *name,
++                                   void *opaque, Error **errp)
++{
++    GmGpioState *s = GM_GPIO(obj);
++    uint32_t val = s->input;
++
++    visit_type_uint32(v, name, &val, errp);
++}
++
++static void gm_gpio_prop_set_input(Object *obj, Visitor *v, const char *name,
++                                   void *opaque, Error **errp)
++{
++    GmGpioState *s = GM_GPIO(obj);
++    uint32_t val, diff;
++    int n;
++
++    if (!visit_type_uint32(v, name, &val, errp)) {
++        return;
++    }
++    diff = val ^ s->input;
++    for (n = 0; n < GM_GPIO_PINS; n++) {
++        if (diff & (1u << n)) {
++            gm_gpio_set_input(s, n, !!(val & (1u << n)));
++        }
++    }
++}
++
+ static void gm_gpio_realize(DeviceState *dev, Error **errp)
+ {
+     GmGpioState *s = GM_GPIO(dev);
+@@ -284,6 +314,9 @@ static void gm_gpio_realize(DeviceState *dev, Error **errp)
+     sysbus_init_irq(sbd, &s->irq);
+     qdev_init_gpio_in_named(dev, gm_gpio_set_input, "in", GM_GPIO_PINS);
+     qdev_init_gpio_out(dev, s->out, GM_GPIO_PINS);
++    object_property_add(OBJECT(dev), "input", "uint32",
++                        gm_gpio_prop_get_input, gm_gpio_prop_set_input,
++                        NULL, NULL);
+ }
+ 
+ static const Property gm_gpio_props[] = {
+diff --git a/qemu/hw/sd/gm-sdc010.c b/qemu/hw/sd/gm-sdc010.c
+index ba5b539..46dfd55 100644
+--- a/qemu/hw/sd/gm-sdc010.c
++++ b/qemu/hw/sd/gm-sdc010.c
+@@ -19,6 +19,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "hw/qdev-properties.h"
+ #include "qemu/module.h"
+ #include "hw/irq.h"
+ #include "hw/sd/sd.h"
+@@ -47,6 +48,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(GmSdc010State, GM_SDC010)
+ #define R_BUSW      0x3C
+ #define R_DATA      0x40
+ #define R_FEATURE   0x44
++#define R_FEATURE2  0x9C  /* local: where Grain Media burn-in code reads the FIFO size */
+ 
+ #define CMD_RSP     (1u << 6)
+ #define CMD_LONG    (1u << 7)
+@@ -75,6 +77,9 @@ struct GmSdc010State {
+ 
+     MemoryRegion iomem;
+     SDBus sdbus;
++    bool cd_inverted;
++    bool fifo_flags_dma;
++    bool block_crc_flags; /* local test option: DATA_OK after every block, as real hardware */  /* local test option: FIFO bits also with DMA on (PIO of small blocks) */  /* local test option: card present reads bit 11 = 0 */
+     qemu_irq irq;
+     qemu_irq dma_req;
+     uint32_t regs[SDC_NREGS];
+@@ -94,7 +99,7 @@ static void sdc_update(GmSdc010State *s)
+ /* the FIFO has, or has room for, the next 64 bytes */
+ static void sdc_fifo(GmSdc010State *s)
+ {
+-    if (s->left && !(s->regs[R_DCR / 4] & DCR_DMA)) {
++    if (s->left && (s->fifo_flags_dma || !(s->regs[R_DCR / 4] & DCR_DMA))) {
+         s->regs[R_STATUS / 4] |=
+             s->regs[R_DCR / 4] & DCR_WRITE ? ST_URUN : ST_ORUN;
+     }
+@@ -107,8 +112,15 @@ static void sdc_moved(GmSdc010State *s)
+     if (!s->left) {
+         s->running = false;
+         s->regs[R_STATUS / 4] |= ST_DATA_OK | ST_DATA_END;
+-    } else if (s->moved % SDC_FIFO == 0) {
+-        sdc_fifo(s);
++    } else {
++        uint32_t blk = 1u << (s->regs[R_DCR / 4] & 0xF);
++
++        if (s->block_crc_flags && s->moved % blk == 0) {
++            s->regs[R_STATUS / 4] |= ST_DATA_OK;
++        }
++        if (s->moved % SDC_FIFO == 0) {
++            sdc_fifo(s);
++        }
+     }
+     sdc_update(s);
+ }
+@@ -156,11 +168,12 @@ static uint64_t sdc_read(void *opaque, hwaddr off, unsigned size)
+     switch (off) {
+     case R_STATUS:
+         return s->regs[R_STATUS / 4] | ST_DAT0 |
+-               (sdbus_get_inserted(&s->sdbus) ? ST_CARD : 0) |
++               ((sdbus_get_inserted(&s->sdbus) != s->cd_inverted) ? ST_CARD : 0) |
+                (sdbus_get_readonly(&s->sdbus) ? ST_WP : 0);
+     case R_BUSW:
+         return s->regs[R_BUSW / 4] | (1u << 3);
+     case R_FEATURE:
++    case R_FEATURE2:
+         return SDC_FIFO / 4;
+     case R_DATA:
+         if (!s->running || !s->left || (s->regs[R_DCR / 4] & DCR_WRITE)) {
+@@ -209,6 +222,7 @@ static void sdc_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
+         break;
+     case R_STATUS:
+     case R_FEATURE:
++    case R_FEATURE2:
+         break;
+     case R_CLEAR:
+         s->regs[R_STATUS / 4] &= ~val;
+@@ -275,9 +289,16 @@ static const VMStateDescription vmstate_sdc = {
+     }
+ };
+ 
++static const Property gm_sdc010_local_props[] = {
++    DEFINE_PROP_BOOL("cd-inverted", GmSdc010State, cd_inverted, false),
++    DEFINE_PROP_BOOL("fifo-flags-dma", GmSdc010State, fifo_flags_dma, false),
++    DEFINE_PROP_BOOL("block-crc-flags", GmSdc010State, block_crc_flags, false),
++};
++
+ static void sdc_class_init(ObjectClass *oc, const void *data)
+ {
+     DeviceClass *dc = DEVICE_CLASS(oc);
++    device_class_set_props(dc, gm_sdc010_local_props);
+ 
+     dc->realize = sdc_realize;
+     device_class_set_legacy_reset(dc, sdc_reset);

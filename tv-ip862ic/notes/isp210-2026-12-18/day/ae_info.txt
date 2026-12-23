@@ -1,0 +1,9 @@
+[Power Frequency] ==> 60Hz
+[EV mode]         ==> AE_EV_MODE_USER
+[Y]               ==> Current(68), Target(70) Ext_CC(0)
+[Exposure]        ==> Min(100 us), Max(99999 us)
+[Gain]            ==> Min(1024), Boundary(10240), Max(32768)
+[Frame #]         ==> 37385
+[Status]          ==> AE_STS_CONVERGE
+[Sensor]          ==> Exp(33326 us), Gain(1600)
+[Histogram]       ==> 1

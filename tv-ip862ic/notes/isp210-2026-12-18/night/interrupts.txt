@@ -1,0 +1,45 @@
+cat /proc/interrupts; echo '--- after sleep 10'; sleep 10; cat /p
+roc/interrupts
+           CPU0
+  1:    2828060           -  AHB_DMA, AHB_DMA, AHB_DMA
+  3:    2422816           -  eth0
+  4:      14070           -  ehci_hcd:usb1
+  6:          0           -  ftssp010_spi.0
+  9:       3593           -  serial
+ 11:          0           -  FTSSP010#2
+ 12:    5733862           -  fscal_irq
+ 14:  521945629           -  fttmr010:0
+ 15:       3102           -  mmc0
+ 18:    1766359           -  ftiic010
+ 19:          0           -  ES IRQ
+ 27:   34406109           -  isp_misc
+ 28:   34255267           -  isp_sta
+ 29:   16437069           -  avcencoder
+ 30:          0           -  isp_fm
+ 31:    3822574           -  MCP100 IRQ
+ 32:   11467786           -  vcap200_lli
+ 33:          0           -  vcap200_lli
+ 41:          0           -  ftdi210-0
+Err:          0
+--- after sleep 10
+           CPU0
+  1:    2828137           -  AHB_DMA, AHB_DMA, AHB_DMA
+  3:    2422862           -  eth0
+  4:      14070           -  ehci_hcd:usb1
+  6:          0           -  ftssp010_spi.0
+  9:       3593           -  serial
+ 11:          0           -  FTSSP010#2
+ 12:    5734012           -  fscal_irq
+ 14:  521956906           -  fttmr010:0
+ 15:       3102           -  mmc0
+ 18:    1766987           -  ftiic010
+ 19:          0           -  ES IRQ
+ 27:   34407012           -  isp_misc
+ 28:   34256166           -  isp_sta
+ 29:   16437500           -  avcencoder
+ 30:          0           -  isp_fm
+ 31:    3822674           -  MCP100 IRQ
+ 32:   11468087           -  vcap200_lli
+ 33:          0           -  vcap200_lli
+ 41:          0           -  ftdi210-0
+Err:          0

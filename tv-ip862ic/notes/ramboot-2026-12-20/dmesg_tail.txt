@@ -1,0 +1,5 @@
+[   98.247484] random: crng init done
+[  114.569356] ftmac100 92500000.ethernet eth0: link 100 Mbit/s, full duplex
+[  119.812216] mc: Linux media interface: v0.10
+[  119.883909] videodev: Linux video capture interface: v2.00
+[  120.254951] gm-mcp200 94000000.video-codec: H.264 encoder on video0

@@ -1,0 +1,3 @@
+ovti,ov7725 
+0-0021  i2c-0
+bind    module  uevent  unbind

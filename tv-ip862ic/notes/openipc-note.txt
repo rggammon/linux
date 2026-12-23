@@ -1,0 +1,14 @@
+Answer to r-sukdpdmx: this is an IP camera, not a DVR/NVR.
+
+Device: TRENDnet TV-IP862IC v1.0R, "HD Wireless Day/Night PTZ Cloud Camera" (indoor pan/tilt, 720p, IR, 2014; Alpha Networks OEM).
+Product page (photos, datasheet, firmware): https://www.trendnet.com/support/support-detail.asp?prod=235_TV-IP862IC
+SoC: GM8128 MP (PMU 0x812622), FA626TE 540 MHz, 128 MB RAM, 16 MB SPI NOR.
+Sensor: OmniVision OV9710 at I2C 0x60 (0x0A/0x0B = 0x97 0x11, mfr 0x7FA2); vendor modules fisp_ov9710 + ISP210.
+Wi-Fi: Ralink RT5370 USB (148f:5370). Ethernet: FTMAC110.
+Details and ipctool bugs: https://github.com/OpenIPC/ipctool/issues/321
+
+Attached (private):
+- boot_log: dmesg from the stock firmware (vendor Linux 2.6.28, GM SDK 1.1).
+- firmware: TRENDnet's last public firmware, FW_TV-IP862IC(1.0.3).zip (this unit runs 1.0.0).
+No board photos yet: the owner will send the label (and PCB marking) later. A whole-flash dump (16 MB, raw flash order, settings partitions blanked) is ready; the API needs a board id or a photo to accept a raw image, so it will follow with the photo or once this is filed under a board.
+

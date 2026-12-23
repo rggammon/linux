@@ -1,0 +1,354 @@
+<INTERRUPT>
+=> go 0x94300000
+## Starting application at 0x94300000 ...
+OpenIPC GM8126 nsboot (TEST4: warm, DDR re-init, stack 0x9430a000)
+ddr: DDRC04=0000c100 AHBC88=00100f01, ddr_init...
+ddr_init done, DDRC04=0000c100
+ddr test... ok
+clocks: kept
+spi init
+spi ok
+kernel header at 000d6000
+size 00875c84, loading to 04000000
+jump 04000000
+Uncompressing Linux................................................................................................................................................................................................................................................................................................................................................. done, booting the kernel.
+Linux version 2.6.28 (builder@builder-161) (gcc version 4.4.0 (Faraday C/C++ Compiler Release 20100325) ) #2 PREEMPT Wed Oct 16 04:51:09 MAGT 2013
+GM SDK 1.1 
+CPU: FA626TE [66056261] revision 1 (ARMv5TE), cr=0000797f
+CPU: VIPT aliasing data cache, VIPT aliasing instruction cache
+Machine: Faraday GM8126
+Warning: bad configuration page, trying to continue
+Memory policy: ECC disabled, Data cache writeback
+Built 1 zonelists in Zone order, mobility grouping on.  Total pages: 32512
+Kernel command line: mem=128M console=uart,shift,2,io,0xF9830000,38400
+Early serial console at I/O port 0xf9830000 (options '38400', shift 2)
+console [uart0] enabled
+PID hash table entries: 512 (order: 9, 2048 bytes)
+IC: Uknown!!!!!! 812622
+GM Clock: CPU = 540 MHz, AHBCLK = 270 MHz, PLL1CLK = 800 MHz, PLL2CLK = 540 MHz
+console handover: boot [uart0] -> real [ttyS0]
+Dentry cache hash table entries: 16384 (order: 4, 65536 bytes)
+Inode-cache hash table entries: 8192 (order: 3, 32768 bytes)
+Memory: 128MB = 128MB total
+Memory: 118940KB available (3526K code, 272K data, 7000K init)
+Calibrating delay loop... 534.52 BogoMIPS (lpj=267264)
+Mount-cache hash table entries: 512
+CPU: Testing write buffer coherency: ok
+net_namespace: 636 bytes
+Fmem: node 0 is online, alloc pages = 16384(active pages = 32768)
+high_memory:0xc8000000, VM Start:0xc8800000, End:0xe0000000 
+NET: Registered protocol family 16
+PMU: Mapped at 0xf9900000 
+pmu_get_cpu_clk:203 <fclk_mode=2, pll2_out=540000000>
+Attach GM AHB-DMA Driver
+SCSI subsystem initialized
+usbcore: registered new interface driver usbfs
+usbcore: registered new interface driver hub
+usbcore: registered new device driver usb
+NET: Registered protocol family 2
+IP route cache hash table entries: 1024 (order: 0, 4096 bytes)
+TCP established hash table entries: 4096 (order: 3, 32768 bytes)
+TCP bind hash table entries: 4096 (order: 2, 16384 bytes)
+TCP: Hash tables configured (established 4096 bind 4096)
+TCP reno registered
+NET: Registered protocol family 1
+Video Timer(timer3) Max 31000ms in 0xf9720840 HZ.
+msgmni has been set to 232
+alg: No test for stdrng (krng)
+io scheduler noop registered
+io scheduler anticipatory registered (default)
+io scheduler deadline registered
+io scheduler cfq registered
+probe ftgpio010.0 OK!!, at c8814000
+probe ftgpio010.1 OK!!, at c8818000
+probe ftgpio010.2 OK!!, at c881c000
+Serial: 8250/16550 driver 4 ports, IRQ sharing disabled
+serial8250: ttyS0 at I/O 0xf9830000 (irq = 9) is a 16550A
+serial8250: ttyS1 at I/O 0xf9840000 (irq = 10) is a 16550A
+serial8250: ttyS2 at I/O 0xf9880000 (irq = 21) is a 16550A
+serial8250: ttyS3 at I/O 0xf9890000 (irq = 22) is a 16550A
+brd: module loaded
+loop: module loaded
+PPP generic driver version 2.4.2
+PPP Deflate Compression module registered
+PPP BSD Compression module registered
+NET: Registered protocol family 24
+Linux video capture interface: v2.00
+Driver 'sd' needs updating - please use bus_type methods
+Creating 12 MTD partitions on "wb_spi_flash":
+0x000d6000-0x00f7f000 : "Linux Section"
+0x00f80000-0x01000000 : "User Section"
+0x00001000-0x00006000 : "Loader Section"
+0x00006000-0x000a6000 : "BurnIn Section"
+0x000a6000-0x000d6000 : "UBoot Section"
+0x00efe000-0x00f00000 : "PIB Section"
+0x00f00000-0x00f20000 : "DB Section"
+0x00f20000-0x00f40000 : "Log Section"
+0x00f40000-0x00f60000 : "DB_bak Section"
+0x00f60000-0x00f80000 : "Log_bak Section"
+0x00000000-0x01000000 : "full"
+0x0095b000-0x00efe000 : "varfs Section"
+Probe FTSSP010 SPI Controller at 0x98200000 (irq 6)
+usbmon: debugfs is not available
+ehci_hcd: USB 2.0 'Enhanced' Host Controller (EHCI) Driver
+AMBA bus_register ok
+Enter Device A
+temp = 340
+Drive Vbus because of ID pin shows Device A
+otg2xx device_register ok
+AMBA_bus_match(...) Found Driver FOTG2XX_DRV
+AMBA_bus_match(...) Found Driver FOTG2XX_DRV
+FOTG2XX_DRV fotg2xx_dev: GM  USB2.0 Host Controller
+FOTG2XX_DRV fotg2xx_dev: new USB bus registered, assigned bus number 1
+FOTG2XX_DRV fotg2xx_dev: irq 4, io mem 0xf9220000
+FOTG2XX_DRV fotg2xx_dev: USB 2.0 started, EHCI 1.00
+usb usb1: configuration #1 chosen from 1 choice
+hub 1-0:1.0: USB hub found
+hub 1-0:1.0: 1 port detected
+FOTG200 Controller Initialization
+fotg200 int enable = 1f30
+Initializing USB Mass Storage driver...
+usbcore: registered new interface driver usb-storage
+USB Mass Storage support registered.
+i2c /dev entries driver
+ftiic010 ftiic010.0: irq 18, mapped at c8828000
+Advanced Linux Sound Architecture Driver Version 1.0.18rc3.
+ALSA device list:
+  No soundcards found.
+ip_tables: (C) 2000-2006 Netfilter Core Team
+TCP cubic registered
+NET: Registered protocol family 10
+ip6_tables: (C) 2000-2006 Netfilter Core Team
+NET: Registered protocol family 17
+RPC: Registered udp transport module.
+RPC: Registered tcp transport module.
+Freeing init memory: 7000K
+init started: BusyBox v1.20.2 (2013-10-16 04:35:38 MAGT)
+starting pid 502, tty '': '/etc/rc.d/rcS start'
+usb 1-1: new high speed USB device using FOTG2XX_DRV and address 2
+port status 10009
+ft-32ssp: common[ver:0.3.4] INIT OK!
+2nd port status 10009
+card->cardno = 2
+card->pbase = 98a00000
+card->vbase = c883e000
+card->irq = 11
+my_card->capture.dma_ch = 4
+my_card->playback.dma_ch = 5
+ft-32ssp: SoundCard(2) attached OK (c1bdc1d0)
+I2S probe ok in Slave mode.
+input_mode = 0
+enable_BTL = 0
+mmc0: SDHCI controller on <NULL> [ftsdc010] using DMA
+mmc0: new high speed SD card at address 21dd
+mmcblk0: mmc0:21dd APPSD 480 MiB 
+ mmcblk0: p1
+ftrtc011 ftrtc011: rtc core: registered ftrtc011 as rtc0
+Setup db...
+Startting dbd... ok.
+Start conf memory...FTMAC with FARADAY Internal PHY support
+doFTMAC110 Driver (Linux 2.6) 01/10/11 - (C) 2011 GM Corp.
+ne.
+reset Faraday Internal PHY.
+insmod: can't insert '/lib/modules/ftsdc010.ko': File exists
+
+Frammap: 7424 pages in DDR0 are freed. 
+Frammap: DDR0: memory base=0x2800000, memory size=0x2300000, alignment=4K 
+Frammap: version 0.28.3, 1 DDR is managed. 
+
+VideoGraph v0.43b You may use
+   #echo 11 > /proc/videograph/dbg
+to enable debug mode (0xbf0620e4)
+Debug message at 0xc889e000 start pointer 0xbf0821c8 size 0x65
+Insert dvr_common driver done.
+Platform GM812600 
+    enc_in0=(buf: 1843200,6,0)
+    enc_in0_d=(buf: 1843200,6,1)
+    enc_out0=(res: 1280,720)
+    enc_out0=(buf: 1059840,4,0)
+    scl0_out0=(res: 640,352)
+    scl0_out0=(buf: 450560,2,0)
+    scl1_out0=(res: 320,176)
+    scl1_out0=(buf: 112640,2,0)
+    scl2_out0=(res: 160,80)
+    scl2_out0=(buf: 25600,2,0)
+    sub1_enc_out0=(res: 640,352)
+    sub1_enc_out0=(buf: 259072,2,0)
+    sub2_enc_out0=(res: 1280,720)
+    sub2_enc_out0=(buf: 1059840,2,0)
+    sub3_enc_out0=(res: 640,352)
+    sub3_enc_out0=(buf: 259072,2,0)
+    sub4_enc_out0=(res: 640,352)
+    sub4_enc_out0=(buf: 259072,2,0)
+Insert dvr_disp driver done.
+######ISP v1.15, built @ Nov 23 2011 11:43:01
+set cmos clk out 24545454 Hz
+pixel clock 42000000
+htp = 1690
+fcap: V0.3.11
+vcap_dev: [0]:bAlbum_bug=0, bCrop_bug=1, bCU_bug=0
+		LL_BusDeadlock_bug=0, bSupportSplitOSDDispRamWritePort=1
+
+fcap: [0]: Link List mode!
+fcap: fosd00: minor=55
+fcap: fosd02: minor=54
+fcap: fosd01: minor=53
+fcap: fosd03: minor=52
+vcap_dev: [1]:bAlbum_bug=0, bCrop_bug=1, bCU_bug=0
+		LL_BusDeadlock_bug=0, bSupportSplitOSDDispRamWritePort=1
+
+fcap: [1]: Link List mode!
+fcap: fosd10: minor=51
+fcap: fosd12: minor=50
+fcap: fosd11: minor=49
+fcap: fosd13: minor=48
+######[OV9710][ISP_CFG_VER]1.0.0.2#####
+usb 1-1: configuration #1 chosen from 1 choice
+load CFG: /mnt/mtd/isp_ov9710.cfg
+SCL: Version, v1.13
+SCL: div:4
+Note: Disable H264 decoder
+FAVC Encoder IRQ mode(29)v4.2.1
+FAVC codec Max Resolution is 1280x720, built @ Jul 18 2012 16:36:30
+MCP100 driver with CPU for VG
+GM8126 MPEG4 with CPU for VG, decoder ver: 3.2.2, encoder ver: 3.2.8, built @ Jul 18 2012 16:02:19
+GM8126 MJPEG with CPU for VG, encoder ver: 3.2.5, decoder ver: 3.1.4, built @ Jul 18 2012 16:02:05
+
+FTDI210 registers 32 entities to video graph! 
+FTDI210 Driver v1.4 (1 engine(s)) 
+
+init_security
+Security IP register address = 0x92700000, virtual address = 0xc8fce000
+Register AES/DES OK
+Init SAR ADC done.
+register sar adc device (0) OK!!
+ADDR: [redacted]
+00ftmac110_link_change:2135 <SPEED100>
+04ftmac110_link_change:2149 <FULL>
+4 32 0x00201200
+
+devmem 0x9940001C 32 0xfe7ffff3
+
+rt5572sta: module license 'unspecified' taints kernel.
+rtusb init rtusbSTA --->
+
+
+=== pAd = caccd000, size = 1054464 ===
+
+<-- RTMPAllocAdapterBlock, Status=0
+Efuse Size=0x2d [2d0-2fc] 
+NVM is EFUSE
+usbcore: registered new interface driver rtusbSTA
+RtmpAsicLoadFirmware: ver 21/21, sum cdf7/cdf7, mac cdf72100
+<-- RTMPAllocTxRxRingMemory, Status=0
+1. Phy Mode = 9
+2. Phy Mode = 9
+--> NICReadEEPROMParameters::(Efuse)Load to EEPROM Buffer Mode
+3. Phy Mode = 9
+[mAntCfgInit: primary/secondary ant 0/1
+[mAsicSetRxAnt, switch to main antenna
+bAutoTxAgcG = 0
+MCS Set = ff 00 00 00 00
+<==== rt28xx_init, Status=0
+0x1300 = 00064300
+mount SD OK
+rc.sysinit start ok.
+============ normal mode ===============
+Startting tz_dst... ok.
+WDT base virtual address = c93f8000
+setsystz ok
+Startting HWwatchDog... ok.
+Startting watchDog... ok.
+==== Startting network ====
+
+unknown --> eth0_nolink
+== eth0 ==
+ifdown: interface eth0 not configured
+| Dibbler - a portable DHCPv6, version 0.8.2 (CLIENT, Linux port)
+| Authors : Tomasz Mrugalski<thomson(at)klub.com.pl>,Marek Senderski<msend(at)o2.pl>
+| Licence : GNU GPL v2 only. Developed at Gdansk University of Technology.
+| Homepage: http://klub.com.pl/dhcpv6/
+Starting daemon...
+IPv6 is done.
+
+eth0_nolink --> eth0_nolink
+portForwarder is not running.
+Startting mDNSResponder... ok.
+Startting orthrus... ok.
+ddnsUpdater is not running.
+Startting lld2d... ok.
+Startting orthrusipv6... ok.
+
+eth0_nolink --> eth0_nolink
+==== start ok ====
+Starting Network Interface Plugging Daemon: eth0.
+Startting logd... ok.
+Startting ntpd... ok.
+starting create_certificate...get server.pem... ok.
+Startting vcd... 
+H264 rate control version: fix 0.94
+H264 E:0 Q:4 init:51 fcap: [0]:OSD P0 default fonts num=42
+
+maxfcap: [0]:OSD P1 default fonts num=42
+
+:5Platform 8126 version 81262210
+1 fcap: [0]:IN=ISP
+min:15 max:4194304
+H264 E:0 Q:4 init:51 max:51 min:15 max:4194304
+H264 E:0 Q:4 init:51 max:51 min:15 max:4194304
+H264 E:0 Q:4 init:51 max:51 min:15 max:4194304
+H264 E:0 Q:0 init:51 max:51 min:15 max:524288
+(dataout_0) Timeout to wait AP buffer get, skip! (0x1f31,0x2076 flow 307)
+(dataout_4) Timeout to wait AP buffer get, skip! (0x1f45,0x208a flow 307)
+(dataout_8) Timeout to wait AP buffer get, skip! (0x1f41,0x20a1 flow 307)
+(dataout_12) Timeout to wait AP buffer get, skip! (0x1f49,0x20b6 flow 307)
+(dataout_16) Timeout to wait AP buffer get, skip! (0x1f4d,0x20cb flow 333)
+
+##### Transfer Group 0 Done,594ms!
+----------------------------------
+ Record finish
+----------------------------------
+first init h264 codec done.
+
+##### Transfer Group 0 Done,247ms!
+[: on: unknown operand
+ok.
+Startting acd... ok.
+
+MP4 rate control version: fix 0.94
+Platform 8126 version 81262210
+fcap: [0]:IN=ISP
+Startting finderd... ok.
+fcap: [1]:OSD P0 default fonts num=42
+
+fcap: [1]:OSD P1 default fonts num=42
+
+
+##### Transfer Group 0 Done,369ms!
+Startting ptd... ok.
+Startting db_analysis... ok.
+Subscription reset ok.
+Startting firewall...ok.
+Startting lighttpd... ok.
+Startting lighttpd_ssl... 
+use hardwarmmap V 0xFFD9D000 P 0x05450000 S 0x00010000
+e ssl.
+load ssl lib is done.
+2013-01-01 12:30:41: (network.c.770) SSL: Private key does not match the certificate public key, reason: error:0906D06C:PEM routines:PEM_read_bio:no start line /tmp/server.pem 
+ok.
+Startting rtpd... ok.
+Startting rtspd... ok.
+Startting admMail... ok.
+Startting discovery... ok.
+Startting Onvif_mcast... ok.
+Startting ddnsUpdater... ok.
+Startting portForwarder... ok.
+Startting Ruler... ok.
+rc.local start ok.
+starting pid 1675, tty '': '/bin/sh < /dev/ttyS0 2>&1 > /dev/ttyS0'
+
+
+BusyBox v1.20.2 (2013-10-16 04:35:38 MAGT) built-in shell (ash)
+Enter 'help' for a list of built-in commands.
+
+# 

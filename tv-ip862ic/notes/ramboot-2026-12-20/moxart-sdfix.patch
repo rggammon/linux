@@ -1,0 +1,83 @@
+diff --git a/arch/arm/boot/dts/grainmedia/gm8126-ipcam.dts b/arch/arm/boot/dts/grainmedia/gm8126-ipcam.dts
+index c1fa9157f..8979730c0 100644
+--- a/arch/arm/boot/dts/grainmedia/gm8126-ipcam.dts
++++ b/arch/arm/boot/dts/grainmedia/gm8126-ipcam.dts
+@@ -114,7 +114,6 @@ &i2s {
+ 
+ &sdc {
+ 	bus-width = <4>;
+-	cd-inverted;		/* a micro-SD slot */
+ 	broken-cd;		/* a change is polled for */
+ 	disable-wp;
+ 	status = "okay";
+diff --git a/drivers/mmc/host/moxart-mmc.c b/drivers/mmc/host/moxart-mmc.c
+index d1644dc85..7ed667e31 100644
+--- a/drivers/mmc/host/moxart-mmc.c
++++ b/drivers/mmc/host/moxart-mmc.c
+@@ -23,6 +23,7 @@
+ #include <linux/dma-mapping.h>
+ #include <linux/dmaengine.h>
+ #include <linux/mmc/host.h>
++#include <linux/mmc/mmc.h>
+ #include <linux/mmc/sd.h>
+ #include <linux/sched.h>
+ #include <linux/io.h>
+@@ -50,6 +51,7 @@
+ #define REG_DATA_WINDOW		64
+ #define REG_FEATURE		68
+ #define REG_REVISION		72
++#define REG_FEATURE_FTSDC010	0x9c
+ 
+ /* REG_COMMAND */
+ #define CMD_SDC_RESET		BIT(10)
+@@ -144,6 +146,7 @@ struct moxart_host {
+ 
+ 	bool				have_dma;
+ 	bool				is_removed;
++	bool				app_cmd;
+ 	/* a set CARD_DETECT says there is a card */
+ 	bool				cd_high;
+ };
+@@ -216,10 +219,14 @@ static void moxart_send_command(struct moxart_host *host,
+ 	writel(cmd->arg, host->base + REG_ARGUMENT);
+ 
+ 	cmdctrl = cmd->opcode & CMD_IDX_MASK;
+-	if (cmdctrl == SD_APP_SET_BUS_WIDTH    || cmdctrl == SD_APP_OP_COND   ||
+-	    cmdctrl == SD_APP_SEND_SCR         || cmdctrl == SD_APP_SD_STATUS ||
+-	    cmdctrl == SD_APP_SEND_NUM_WR_BLKS)
++	/*
++	 * Opcode numbers alone don't identify an ACMD: CMD6 (SWITCH) and
++	 * CMD13 (SEND_STATUS) share numbers with ACMD6/ACMD13. Flag only the
++	 * command that follows a CMD55.
++	 */
++	if (host->app_cmd)
+ 		cmdctrl |= CMD_APP_CMD;
++	host->app_cmd = cmd->opcode == MMC_APP_CMD;
+ 
+ 	if (cmd->flags & MMC_RSP_PRESENT)
+ 		cmdctrl |= CMD_NEED_RSP;
+@@ -613,7 +620,14 @@ static int moxart_probe(struct platform_device *pdev)
+ 	host->sysclk = clk_get_rate(clk);
+ 	host->cd_high = mmc->caps2 & MMC_CAP2_CD_ACTIVE_HIGH;
+ 	/* above the depth are other features */
+-	host->fifo_width = (readl(host->base + REG_FEATURE) & 0xff) << 2;
++	/*
++	 * On the FTSDC010 revision in GM812x, +0x44 is the MMC interrupt
++	 * response time register (reset 0x42); FIFO depth (words) is at +0x9C.
++	 */
++	if (of_device_is_compatible(dev->of_node, "faraday,ftsdc010"))
++		host->fifo_width = (readl(host->base + REG_FEATURE_FTSDC010) & 0xff) << 2;
++	else
++		host->fifo_width = (readl(host->base + REG_FEATURE) & 0xff) << 2;
+ 	host->dma_chan_tx = dma_request_chan(dev, "tx");
+ 	host->dma_chan_rx = dma_request_chan(dev, "rx");
+ 
+@@ -690,7 +704,7 @@ static int moxart_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		goto out;
+ 
+-	dev_dbg(dev, "IRQ=%d, FIFO is %d bytes\n", irq, host->fifo_width);
++	dev_info(dev, "IRQ=%d, FIFO is %d bytes\n", irq, host->fifo_width);
+ 
+ 	return 0;
+ 

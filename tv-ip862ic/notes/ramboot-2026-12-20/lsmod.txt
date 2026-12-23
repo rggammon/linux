@@ -1,0 +1,24 @@
+Module                  Size  Used by    Not tainted
+snd_soc_simple_card    16384  0 
+snd_soc_simple_card_utils    16384  1 snd_soc_simple_card
+snd_soc_gm8126_adda300    12288  1 
+gm8126_i2s             12288  2 
+snd_soc_core          131072  4 snd_soc_simple_card,snd_soc_simple_card_utils,snd_soc_gm8126_adda300,gm8126_i2s
+snd_pcm_dmaengine      12288  1 snd_soc_core
+snd_pcm                81920  3 snd_soc_simple_card_utils,snd_soc_core,snd_pcm_dmaengine
+snd_timer              24576  1 snd_pcm
+snd                    49152  3 snd_soc_core,snd_pcm,snd_timer
+soundcore              12288  1 snd
+gm_mcp200              16384  0 
+v4l2_mem2mem           16384  1 gm_mcp200
+gm_cap020              16384  0 
+videobuf2_dma_contig    16384  2 gm_mcp200,gm_cap020
+videobuf2_memops       12288  1 videobuf2_dma_contig
+videobuf2_v4l2         20480  3 gm_mcp200,v4l2_mem2mem,gm_cap020
+videobuf2_common       32768  6 gm_mcp200,v4l2_mem2mem,gm_cap020,videobuf2_dma_contig,videobuf2_memops,videobuf2_v4l2
+ov772x                 16384  0 
+v4l2_fwnode            16384  1 ov772x
+v4l2_async             12288  3 gm_cap020,ov772x,v4l2_fwnode
+videodev              192512  7 gm_mcp200,v4l2_mem2mem,gm_cap020,videobuf2_v4l2,ov772x,v4l2_fwnode,v4l2_async
+mc                     28672  6 v4l2_mem2mem,videobuf2_v4l2,videobuf2_common,ov772x,v4l2_async,videodev
+regmap_sccb            12288  1 ov772x

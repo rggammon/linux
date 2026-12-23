@@ -2,8 +2,8 @@
 
 Working plan for the `gm8126-tv-ip862ic` branch of rggammon/linux (based on
 OpenIPC/linux `grainmedia-gm8126`). It is written so that each stage can be
-picked up in a fresh chat with no other context. **Drop this file before
-sending any upstream PR.**
+picked up in a fresh chat with no other context. **Drop this file and
+`tv-ip862ic/` before sending any upstream PR.**
 
 Upstream tracking issue: OpenIPC/linux#846 (sensor + ISP210 structure and plan).
 
@@ -56,13 +56,14 @@ Three roles. They can be on one machine.
 - **serverip:** the camera's flashed U-Boot env has `serverip=192.168.50.70`
   (the old Windows lab host). Either give the lab host that address, or each
   session run `setenv serverip <lab-host-ip>` **without `saveenv`**.
-- Camera tools live in the private geoduck repo under `trendnet-camera/tools/`
-  (`ramboot.py`, `ouboot-ram.py`, `oipcshell.py`, `serialcon.py`,
-  `tftp-serve.py`, `camlib.py`, `stock-checks.py`). They were written on
+- Camera tools and notes are in this tree under [`tv-ip862ic/`](tv-ip862ic/README.md)
+  (`tools/`: `ramboot.py`, `ouboot-ram.py`, `oipcshell.py`, `serialcon.py`,
+  `tftp-serve.py`, `camlib.py`, `stock-checks.py`, ...). They were written on
   Windows: port names (`COM10`) and the secrets path (`C:\geoduck\secrets.local`)
   are hard-coded. Making them take `--port`/env vars is a Stage 0 task.
-- Secrets (camera web/telnet logins) are in `secrets.local` of the geoduck repo.
-  Never paste them into issues, commits or logs that leave the lab.
+- Secrets (camera web/telnet logins) are in the owner's private `secrets.local`
+  (not in this tree). Never paste them into issues, commits or logs that leave
+  the lab. The stock web-CGI survey and security notes also stay private.
 
 ### Build host
 
@@ -134,7 +135,7 @@ Flash layout today: OpenIPC nsboot + our U-Boot (rggammon/u-boot
 | WDT | IRQ 16, rising edge (merged, OpenIPC/linux#837) |
 | Light sensor | SAR ADC |
 
-Full wiring notes: geoduck `trendnet-camera/notes/tv-ip862ic-board-wiring.md`.
+Full wiring notes: `tv-ip862ic/notes/tv-ip862ic-board-wiring.md`.
 
 Baseline on this branch (2026-12-22): OpenIPC kernel net-boots; OV9710 answers
 at `0x30` (so its clock already runs after U-Boot); `gm-mcp200` gives
@@ -155,7 +156,7 @@ On geoduck-tools:
 | D-Link DCS-942L GPL (same SoC; platform code, no video) | `/mnt/scratch/geoduck-tmp/dlink-dcs942l/` |
 | QEMU models incl. GM8126 | `/mnt/scratch/geoduck-tmp/qemu-bench` (OpenIPC/qemu-bench) |
 
-In the geoduck repo (`trendnet-camera/notes/`):
+In this tree (`tv-ip862ic/notes/`):
 
 - `isp210-2026-12-18/{day,night}/`: stock ISP register windows, OV9710
   `i2cdump`, `/proc` ISP state.
@@ -187,9 +188,8 @@ levels), `ISP_BLC`, `ISP_RMC` (big LUT), `ISP_DPC`, `ISP_RDN`, `ISP_CTK`,
 
 ## Stages
 
-Each stage: one chat, a short notes file (geoduck
-`trendnet-camera/notes/stage-N-*.md`, not in this tree), and, where it makes
-sense, a small PR. Update this plan's status table at the end of each stage.
+Each stage: one chat, a short notes file (`tv-ip862ic/notes/stage-N-*.md`),
+and, where it makes sense, a small PR. Update this plan's status table at the end of each stage.
 
 ### Stage 0: lab and tools
 
@@ -270,8 +270,8 @@ sub-device, registers match the stock dump after stream-on.
 
 ### Stage 6: board features and packaging
 
-- PTZ: MCU protocol at 0x13 (stock sends relative pan/tilt; see geoduck
-  `trendnet-camera/README.md` for the CGI view of it), a small driver or a
+- PTZ: MCU protocol at 0x13 (stock sends relative pan/tilt; see
+  `tv-ip862ic/README.md` for the CGI view of it), a small driver or a
   userspace tool; divinus/ONVIF hook if wanted.
 - Audio (mic/speaker), Wi-Fi (RT5370 USB) already have generic drivers: check.
 - OpenIPC/builder device profile.
@@ -301,4 +301,3 @@ sub-device, registers match the stock dump after stream-on.
 | 4 divinus | not started | |
 | 5 3A/tuning | not started | |
 | 6 Board/PTZ | not started | |
-

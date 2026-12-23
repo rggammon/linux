@@ -1,0 +1,193 @@
+bdinfo
+arch_number = 0x000002F6
+env_t       = 0x00000000
+boot_params = 0x00000100
+DRAM bank   = 0x00000000
+-> start    = 0x00000000
+-> size     = 0x08000000
+ethaddr     = 00:42:70:00:30:22
+ip_addr     = 10.0.1.52
+baudrate    = 38400 bps
+=> version
+
+U-Boot 2008.10-svn24610 (Jul 30 2015 - 13:09:00)
+=> setenv ipaddr 192.168.50.6
+=> setenv serverip 192.168.50.70
+=> setenv netmask 255.255.255.0
+=> setenv initrd_high 0xffffffff
+=> setenv bootargs mem=128M console=ttyS0,115200 root=/dev/ram0 mtdparts=nor-flash:-(vendor)ro
+=> printenv bootargs
+bootargs=mem=128M console=ttyS0,115200 root=/dev/ram0 mtdparts=nor-flash:-(vendor)ro
+=> printenv initrd_high
+initrd_high=0xffffffff
+=> tftp 0x02000000 uImage.gm8126
+Using eth0 device
+TFTP from server 192.168.50.70; our IP address is 192.168.50.6
+Filename 'uImage.gm8126'.
+Load address: 0x2000000
+Loading: *<garbled: kernel at 115200 read at 38400>
+t RD_REQ, file: uImage.gm8126
+#################################################################
+	 #################################################################
+	 #################################################################
+	 #################################################################
+	 #################################################################
+	 ###########################################################
+done
+Bytes transferred = 1964515 (1df9e3 hex)
+=> tftp 0x03000000 rootfs.cpio.uImage
+Using eth0 device
+TFTP from server 192.168.50.70; our IP address is 192.168.50.6
+Filename 'rootfs.cpio.uImage'.
+Load address: 0x3000000
+Loading: *<garbled: kernel at 115200 read at 38400>
+t RD_REQ, file: rootfs.cpio.uImage
+#################################################################
+	 #################################################################
+	 #################################################################
+	 #################################################################
+	 #################################################################
+	 #################################################################
+	 #################################################################
+	 #################################################################
+	 #################################################################
+	 #################################################################
+	 #################################################################
+	 #################################################################
+	 #################################################################
+	 #################################################################
+	 ###########################################################
+done
+Bytes transferred = 4957760 (4ba640 hex)
+=> iminfo 0x02000000
+
+## Checking Image at 02000000 ...
+   Legacy image found
+   Image Name:   Linux-7.3.9-gm8126
+   Created:      2026-12-20  10:43:15 UTC
+   Image Type:   ARM Linux Kernel Image (uncompressed)
+   Data Size:    1964451 Bytes =  1.9 MB
+   Load Address: 00008000
+   Entry Point:  00008000
+   Verifying Checksum ... OK
+=> iminfo 0x03000000
+
+## Checking Image at 03000000 ...
+   Legacy image found
+   Image Name:   OpenIPC gm8126 rootfs
+   Created:      2026-12-20  10:57:10 UTC
+   Image Type:   ARM Linux RAMDisk Image (uncompressed)
+   Data Size:    4957696 Bytes =  4.7 MB
+   Load Address: 00000000
+   Entry Point:  00000000
+   Verifying Checksum ... OK
+=> bootm 0x02000000 0x03000000
+## Booting kernel from Legacy Image at 02000000 ...
+   Image Name:   Linux-7.3.9-gm8126
+   Created:      2026-12-20  10:43:15 UTC
+   Image Type:   ARM Linux Kernel Image (uncompressed)
+   Data Size:    1964451 Bytes =  1.9 MB
+   Load Address: 00008000
+   Entry Point:  00008000
+   Verifying Checksum ... OK
+## Loading init Ramdisk from Legacy Image at 03000000 ...
+   Image Name:   OpenIPC gm8126 rootfs
+   Created:      2026-12-20  10:57:10 UTC
+   Image Type:   ARM Linux RAMDisk Image (uncompressed)
+   Data Size:    4957696 Bytes =  4.7 MB
+   Load Address: 00000000
+   Entry Point:  00000000
+   Verifying Checksum ... OK
+   Loading Kernel Image ... OK
+OK
+
+Starting kernel ...
+
+^<garbled: kernel at 115200 read at 38400>
+l<garbled: kernel at 115200 read at 38400>
+c%@t<garbled: kernel at 115200 read at 38400>
+S<garbled: kernel at 115200 read at 38400>
+{+kE<garbled: kernel at 115200 read at 38400>
+@<garbled: kernel at 115200 read at 38400>
+Q<garbled: kernel at 115200 read at 38400>
+*$	<garbled: kernel at 115200 read at 38400>
+W<garbled: kernel at 115200 read at 38400>
+A<garbled: kernel at 115200 read at 38400>
+J<garbled: kernel at 115200 read at 38400>
+D<garbled: kernel at 115200 read at 38400>
+P<garbled: kernel at 115200 read at 38400>
+C@<garbled: kernel at 115200 read at 38400>
+(D4<garbled: kernel at 115200 read at 38400>
+E<garbled: kernel at 115200 read at 38400>
+A<garbled: kernel at 115200 read at 38400>
+R<garbled: kernel at 115200 read at 38400>
+<<garbled: kernel at 115200 read at 38400>
+T$E<garbled: kernel at 115200 read at 38400>
+P4<garbled: kernel at 115200 read at 38400>
+Op<garbled: kernel at 115200 read at 38400>
+Q<garbled: kernel at 115200 read at 38400>
+%<garbled: kernel at 115200 read at 38400>
+A2DD<garbled: kernel at 115200 read at 38400>
+%<garbled: kernel at 115200 read at 38400>
+"<garbled: kernel at 115200 read at 38400>
+P<garbled: kernel at 115200 read at 38400>
+G<garbled: kernel at 115200 read at 38400>
+D1<garbled: kernel at 115200 read at 38400>
+%<garbled: kernel at 115200 read at 38400>
+"<garbled: kernel at 115200 read at 38400>
+K<garbled: kernel at 115200 read at 38400>
+ti<garbled: kernel at 115200 read at 38400>
+{<garbled: kernel at 115200 read at 38400>
+*D<garbled: kernel at 115200 read at 38400>
+]<garbled: kernel at 115200 read at 38400>
+@<garbled: kernel at 115200 read at 38400>
+"DDDD$DDD<garbled: kernel at 115200 read at 38400>
+[<garbled: kernel at 115200 read at 38400>
+B<garbled: kernel at 115200 read at 38400>
+]#x<garbled: kernel at 115200 read at 38400>
+"DDDD$DDD<garbled: kernel at 115200 read at 38400>
+&O<garbled: kernel at 115200 read at 38400>
+"DDDD$DDD<garbled: kernel at 115200 read at 38400>
+FM<garbled: kernel at 115200 read at 38400>
+'
+w<garbled: kernel at 115200 read at 38400>
+ID<garbled: kernel at 115200 read at 38400>
+'Ki<garbled: kernel at 115200 read at 38400>
+jU<garbled: kernel at 115200 read at 38400>
+N<I<garbled: kernel at 115200 read at 38400>
+JT<garbled: kernel at 115200 read at 38400>
+UV
+==== reattached at 115200 (kernel boot lines lost here; see dmesg.txt) ====
+No valid U-Boot environment found
+Saving 256 bits of non-creditable seed for next boot
+Starting syslogd: OK
+Starting fake-hwclock: OK
+Starting klogd: OK
+Running sysctl: OK
+Starting pmsg log: OK
+
+Loading kernel modules...
+modprobe: module exfat not found in modules.dep
+Starting zram swap...
+Starting mdev...
+No valid U-Boot environment found
+No valid U-Boot environment found
+Starting network...
+udhcpc: started, v1.36.1
+udhcpc: broadcasting discover
+udhcpc: broadcasting discover
+udhcpc: broadcasting discover
+udhcpc: broadcasting discover
+udhcpc: broadcasting select for 192.168.50.63, server 192.168.50.1
+udhcpc: lease of 192.168.50.63 obtained from 192.168.50.1, lease time 86400
+deleting routers
+adding dns 192.168.50.1
+ntpd: setting time to 2026-12-20 22:11:19.022154 (offset +41183.364944s)
+Starting ntpd: OK
+Starting dropbear: OK
+Starting crond: OK
+Loading vendor modules...
+No valid U-Boot environment found
+
+Welcome to OpenIPC
+openipc-gm8126 login:

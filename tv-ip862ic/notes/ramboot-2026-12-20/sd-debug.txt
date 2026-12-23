@@ -1,0 +1,22 @@
+== SD controller registers (0x92800000): STATUS @0x28, CLOCK @0x38, POWER @0x34, BUS @0x3C
+0x00 0x00000000
+0x04 0x00000000
+0x28 0x00020000
+0x30 0x00000000
+0x34 0x0000000F
+0x38 0x000000FC
+0x3c 0x00000009
+0x44 0x00000042
+0x48 0x00000000
+== PMU clock gates / pinmux (0x99000000 +0x38 +0x3C +0x58 +0x5C)
+0x38 0xF87FE2E3
+0x3c 0xFB3F005E
+0x58 0x1C542496
+0x5c 0x50000055
+== clk_summary
+mount: mounting none on /sys/kernel/debug failed: No such file or directory
+cat: can't open '/sys/kernel/debug/clk/clk_summary': No such file or directory
+== mmc clock in DT
+ 02000000 11000000
+ls: /sys/kernel/debug/mmc0/: No such file or directory
+cat: can't open '/sys/kernel/debug/mmc0/ios': No such file or directory

@@ -1,0 +1,29 @@
+Restarting system.
+MP SPI-NOR Bootstrap v0.2.2
+Boot image offset: 0x6000. Booting Image .....
+0567Will set the following freq...
+PLL1: 800 MHz, PLL2: 540 MHz, CPU freq: 540 MHz, AHB freq: 270 MHz, DDR freq: 800 MHz
+go...
+BG: 0x94314000
+error 0: , pass 3072
+
+*********************************************
+Please input Space to run Linux
+Please input ESC to run UBOOT
+Please input . to run burn-in
+Please push factoryReset Button for rescue mode from SD card while the starting of bootup
+Otherwise, system will run Linux after 1 sec
+*********************************************
+Load image from SPI-NOR offset 0xa6000 to sdram 0x2800000
+Jump 0x2800000
+
+
+U-Boot 2008.10-svn24610 (Jul 30 2015 - 13:09:00)
+
+I2C:   ready
+DRAM:  128 MB
+Manufacturer ID : 0018
+Device ID       : 009F
+Device Code 2   : 0018
+Flash:  0 kB
+

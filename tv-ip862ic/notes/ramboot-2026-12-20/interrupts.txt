@@ -1,0 +1,10 @@
+            CPU0       
+  16:      22927  FTINTC010   14 Level     FTTMR010-TIMER1
+  17:          0  FTINTC010    1 Level     pl08xdmac
+  21:       1570  FTINTC010    9 Level     ttyS0
+  22:        455  FTINTC010    3 Level     eth0
+  23:         24  FTINTC010   18 Level     99600000.i2c
+  24:          0  FTINTC010   15 Level     moxart-mmc
+  25:          0  FTINTC010   32 Level     90b00000.video
+  26:          0  FTINTC010   29 Level     94000000.video-codec
+ Err:          0

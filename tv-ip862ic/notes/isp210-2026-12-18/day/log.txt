@@ -1,0 +1,6 @@
+snapshot-1 09:35:24
+isp_regs_1 start 09:35:24
+isp_regs_1 done 09:40:03 lines=5120
+ov9710 done 09:40:03
+snapshot-2 09:40:04
+isp_regs_2 done 09:44:49 lines=5120

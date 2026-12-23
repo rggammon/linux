@@ -1,0 +1,119 @@
+--- upstream/main.c	2026-12-19 01:04:15.963873227 +0000
++++ test2/main.c	2026-12-19 02:50:32.160486234 +0000
+@@ -37,6 +37,7 @@
+ void fcs_wait(void);
+ void fcs_handler(void);
+ void jump_to_zero(void);
++void jump_to(u32 addr);
+ 
+ static void set(u32 a, u32 v)
+ {
+@@ -72,7 +73,7 @@
+ 	put(PMU + 0x78, 0x3f << 18, 15 << 18);
+ 	REG(UART0 + 0x08) = 0x35;
+ 	REG(UART0 + 0x0c) = 0x83;
+-	REG(UART0 + 0x00) = 1;
++	REG(UART0 + 0x00) = 3;		/* TEST: 38400 like the vendor */
+ 	REG(UART0 + 0x04) = 0;
+ 	REG(UART0 + 0x0c) = 0x03;
+ }
+@@ -209,6 +210,11 @@
+ {
+ 	u32 v;
+ 
++	if (1) {			/* TEST: keep the vendor clocks */
++		puts("clocks: kept\n");
++		return;
++	}
++
+ 	put(PMU + 0x28, (3 << 18) | (1 << 7), 1 << 18);	/* MPEG4, H.264 */
+ 	REG(PMU + 0x34) = (REG(PMU + 0x34) & 0xfffe0000) | (5 << 12) |
+ 			  (99 << 3) | 7;
+@@ -273,6 +279,22 @@
+ 	cs(0);
+ }
+ 
++
++/* TEST: the vendor's images are stored 32-bit word reversed (its loaders
++ * read in 32-bit frames, this one in bytes) */
++static u32 swab32(u32 v)
++{
++	return (v >> 24) | ((v >> 8) & 0xff00) | ((v << 8) & 0xff0000) | (v << 24);
++}
++
++static void swab_words(u32 *p, u32 n)
++{
++	while (n--) {
++		*p = swab32(*p);
++		p++;
++	}
++}
++
+ void main(void)
+ {
+ 	u32 hdr[4], at;
+@@ -283,24 +305,41 @@
+ 	REG(PMU + 0x3c) &= 0xffffadde;
+ 	/* the console first: it runs from SRAM, and DDR may not come up */
+ 	uart_init();
+-	puts("\nOpenIPC GM8126 nsboot\n");
+-	ddr_init();
++	puts("\nOpenIPC GM8126 nsboot (TEST3: warm, DDR kept, stack 0x9430a000)\n");
++	puts("ddr: DDRC04=");
++	puthex(REG(DDRC + 0x04));
++	puts(" AHBC88=");
++	puthex(REG(AHBC + 0x88));
++	puts(", init skipped\n");
++	puts("ddr test... ");
+ 	if (ddr_test())
+-		stop("DDR test failed\n");
++		stop("FAILED\n");
++	puts("ok\n");
+ 	clocks();
+ 	delay(1000);
++	puts("spi init\n");
+ 	spi_init();
++	puts("spi ok\n");
+ 
+-	/* the system header's "bootm" address; swapped, as the ROM reads it */
+-	spi_read(0x08, (u8 *)hdr, 4);
++	/* TEST: the system header's linux address (0x14), as BurnIn boots it */
++	spi_read(0x14, (u8 *)hdr, 4);
+ 	at = (hdr[0] >> 24) | ((hdr[0] >> 8) & 0xff00) |
+ 	     ((hdr[0] << 8) & 0xff0000) | (hdr[0] << 24);
++	puts("kernel header at ");
++	puthex(at);
++	puts("\n");
+ 	spi_read(at, (u8 *)hdr, sizeof(hdr));
+-	if (hdr[0] != IMAGE_MAGIC || !hdr[2] || hdr[2] > 0x100000) {
++	swab_words(hdr, 4);
++	if (hdr[0] != IMAGE_MAGIC || !hdr[2] || hdr[2] > 0x00e00000) {
+ 		puts("no image at ");
+ 		puthex(at);
+ 		stop("\n");
+ 	}
+-	spi_read(at + IMAGE_HDR, (u8 *)0, hdr[2]);
+-	jump_to_zero();
++	puts("size ");
++	puthex(hdr[2]);
++	puts(", loading to 04000000\n");
++	spi_read(at + IMAGE_HDR, (u8 *)0x04000000, (hdr[2] + 3) & ~3u);
++	swab_words((u32 *)0x04000000, (hdr[2] + 3) / 4);
++	puts("jump 04000000\n");
++	jump_to(0x04000000);
+ }
+--- upstream/ld.script	2026-12-19 01:04:15.607860687 +0000
++++ test2/ld.script	2026-12-19 02:50:32.160486234 +0000
+@@ -11,9 +11,9 @@
+ 	.bss : { *(.bss*) *(COMMON) }
+ 	. = ALIGN(4);
+ 	__bss_end = .;
+-	/* below the mailbox at +0x8000 */
+-	_irq_stack_top = 0x94307000;
+-	_stack_top = 0x94308000;
++	/* TEST: 0x94306000-0x94307fff does not hold writes on silicon; stacks where the vendor nsboot keeps its own */
++	_irq_stack_top = 0x94309000;
++	_stack_top = 0x9430a000;
+ 	ASSERT(__bss_end < 0x94306000, "nsboot too large for the SRAM")
+ 	/DISCARD/ : { *(.ARM.*) *(.comment) *(.note*) *(.eh_frame*) }
+ }

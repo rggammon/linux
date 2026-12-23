@@ -1,0 +1,21 @@
+--- test2/main.c	2026-12-19 02:50:32.160486234 +0000
++++ test4/main.c	2026-12-19 03:20:00.570138457 +0000
+@@ -305,12 +305,16 @@
+ 	REG(PMU + 0x3c) &= 0xffffadde;
+ 	/* the console first: it runs from SRAM, and DDR may not come up */
+ 	uart_init();
+-	puts("\nOpenIPC GM8126 nsboot (TEST3: warm, DDR kept, stack 0x9430a000)\n");
++	puts("\nOpenIPC GM8126 nsboot (TEST4: warm, DDR re-init, stack 0x9430a000)\n");
+ 	puts("ddr: DDRC04=");
+ 	puthex(REG(DDRC + 0x04));
+ 	puts(" AHBC88=");
+ 	puthex(REG(AHBC + 0x88));
+-	puts(", init skipped\n");
++	puts(", ddr_init...\n");
++	ddr_init();
++	puts("ddr_init done, DDRC04=");
++	puthex(REG(DDRC + 0x04));
++	puts("\n");
+ 	puts("ddr test... ");
+ 	if (ddr_test())
+ 		stop("FAILED\n");

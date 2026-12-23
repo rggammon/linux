@@ -1,0 +1,23 @@
+---
+chip:
+  vendor: GrainMedia
+  model: GM8126
+board:
+  vendor: OpenIPC
+  version: 2.6.12.20
+ethernet:
+  mac: "02:b6:a8:a8:ed:29"
+rom:
+{}
+ram:
+  total: 128M
+firmware:
+  kernel: "7.3.9 (Sun Dec 20 10:42:58 UTC 2026)"
+  toolchain: arm-openipc-linux-musleabi-gcc.br_real (Buildroot -g0717d17) 13.3.0, GNU ld (GNU Binutils) 2.40
+sensors:
+- vendor: OmniVision
+  model: OV9712
+  control:
+    bus: 0
+    type: i2c
+    addr: 0x60

@@ -1,0 +1,121 @@
+--- ../ouboot/board/grainmedia/nsboot-gm8126/main.c	2026-12-21 19:50:12.485727180 +0000
++++ main.c	2026-12-21 21:23:45.875411101 +0000
+@@ -37,6 +37,7 @@
+ void fcs_wait(void);
+ void fcs_handler(void);
+ void jump_to_zero(void);
++void jump_to(u32 addr);
+ 
+ static void set(u32 a, u32 v)
+ {
+@@ -234,6 +235,46 @@
+ 	fcs_wait();
+ }
+ 
++/* TEST5: the frequency change clocks() makes, to any value */
++static void fcs_to(u32 v)
++{
++	REG(0x18) = 0xe59ff018;
++	REG(0x38) = (u32)fcs_irq;
++	REG(INTC + 0x24) = 0;
++	REG(INTC + 0x04) = 0;
++	REG(INTC + 0x08) = 0xffffffff;
++	REG(PMU + 0x30) = v;
++	clr(INTC + 0x0c, 1 << IRQ_PMU);
++	clr(INTC + 0x10, 1 << IRQ_PMU);
++	REG(INTC + 0x04) = 1 << IRQ_PMU;
++	fcs_wait();
++}
++
++static u32 swab32(u32 v)
++{
++	return (v >> 24) | ((v >> 8) & 0xff00) | ((v << 8) & 0xff0000) | (v << 24);
++}
++
++static void pll_report(const char *when)
++{
++	puts(when);
++	puts(": PLL1CR ");
++	puthex(REG(PMU + 0x30));
++	puts(" PLL2CR ");
++	puthex(REG(PMU + 0x34));
++	puts(" PMODE ");
++	puthex(REG(PMU + 0x0c));
++	puts("\n");
++}
++
++static void ddr_check(void)
++{
++	puts("ddr test... ");
++	if (ddr_test())
++		stop("FAILED\n");
++	puts("ok\n");
++}
++
+ /* ---- flash ---------------------------------------------------------------- */
+ 
+ static void cs(int on)
+@@ -280,32 +321,50 @@
+ 
+ void main(void)
+ {
+-	u32 hdr[4], at;
++	u32 hdr[4], at, i;
+ 
+ 	ddr_remap();
+-	/* the clocks U-Boot's lowlevel_init() turns on */
+ 	REG(PMU + 0x38) &= 0xfffff7b3;
+ 	REG(PMU + 0x3c) &= 0xffffadde;
+-	/* the console first: it runs from SRAM, and DDR may not come up */
+ 	uart_init();
+-	puts("\nOpenIPC GM8126 nsboot\n");
++	/* TEST5: give the host time to switch its port to 115200 */
++	delay(20000000);
++	puts("\nOpenIPC GM8126 nsboot (TEST5: frequency change from the cold ratio mode)\n");
++	puts("jpset ");
++	puthex(REG(PMU + 0x04));
++	puts("\n");
++	pll_report("entry (vendor-set)");
+ 	ddr_init();
+-	if (ddr_test())
+-		stop("DDR test failed\n");
++	ddr_check();
++	/* where a cold TV-IP862IC starts: jpset[0] = 0, cpuxx_mode 0x1a8, 800 MHz */
++	puts("pre-step: fcs_to(cpuxx_mode 0x1a8, 800 MHz, bit 31 clear)\n");
++	fcs_to((0x1a8u << 22) | (3 << 20) | (3 << 12) | (80 << 3));
++	pll_report("after pre-step");
++	ddr_check();
++	puts("clocks() (upstream, unchanged)\n");
+ 	clocks();
++	pll_report("after clocks()");
++	ddr_check();
+ 	delay(1000);
+ 	spi_init();
+ 
+-	/* the system header's "bootm" address; swapped, as the ROM reads it */
+-	spi_read(0x08, (u8 *)hdr, 4);
+-	at = (hdr[0] >> 24) | ((hdr[0] >> 8) & 0xff00) |
+-	     ((hdr[0] << 8) & 0xff0000) | (hdr[0] << 24);
++	/* boot the stock kernel, as BurnIn does (TEST3) */
++	spi_read(0x14, (u8 *)hdr, 4);
++	at = swab32(hdr[0]);
+ 	spi_read(at, (u8 *)hdr, sizeof(hdr));
+-	if (hdr[0] != IMAGE_MAGIC || !hdr[2] || hdr[2] > 0x100000) {
++	for (i = 0; i < 4; i++)
++		hdr[i] = swab32(hdr[i]);
++	if (hdr[0] != IMAGE_MAGIC || !hdr[2] || hdr[2] > 0x00e00000) {
+ 		puts("no image at ");
+ 		puthex(at);
+ 		stop("\n");
+ 	}
+-	spi_read(at + IMAGE_HDR, (u8 *)0, hdr[2]);
+-	jump_to_zero();
++	puts("stock kernel: ");
++	puthex(hdr[2]);
++	puts(" bytes, to 04000000\n");
++	spi_read(at + IMAGE_HDR, (u8 *)0x04000000, (hdr[2] + 3) & ~3u);
++	for (i = 0; i < (hdr[2] + 3) / 4; i++)
++		((u32 *)0x04000000)[i] = swab32(((u32 *)0x04000000)[i]);
++	puts("jump 04000000\n");
++	jump_to(0x04000000);
+ }

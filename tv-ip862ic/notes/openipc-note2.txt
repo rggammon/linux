@@ -1,0 +1,7 @@
+TRENDnet TV-IP862IC v1.0R indoor PTZ IP camera (720p, IR, Wi-Fi + Ethernet, 2014). Follows r-sukdpdmx (ipctool report, marking was wanted) and r-vbuigbt4 (answer: camera, boot log, vendor firmware). Details: https://github.com/OpenIPC/ipctool/issues/321
+
+Photos are the owner's own: the whole camera and its bottom label (MAC, cloud ID, serial and barcodes blurred). FCC ID XU8TVIP662-862, IC 6337A-IP662862, H/W V1.0R. Label says F/W 1.0.3 (as shipped); the unit was downgraded to 1.0.0, which was running when the flash was read. Board not photographed (camera not opened).
+
+SoC GM8128 MP (PMU 0x812622), FA626TE 540 MHz, 128 MB RAM, 16 MB SPI NOR. Sensor OmniVision OV9710 at I2C 0x60 (0x0A/0x0B = 0x97 0x11). Wi-Fi Ralink RT5370 USB. Ethernet FTMAC110.
+
+backup: whole 16 MB NOR in raw flash order, read via Linux /dev/mtdblock10 twice, identical (header reads 18MG: 32-bit words byte-reversed as on the chip). Owner settings blanked to 0xFF at 0xF00000-0xF7FFFF (DB, Log, DB_bak, Log_bak); everything else as read. Original MD5 1054aff7cf00a3bf5325aa92a485eb46.

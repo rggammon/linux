@@ -1,0 +1,73 @@
+## video.cgi?profileid=1 [200]
+vprofileformat=0.9
+profileid=1
+codec=H264
+resolution=1280x720
+framerate=30
+qualitymode=CBR
+bitrate=4096
+
+## video.cgi?profileid=2 [200]
+vprofileformat=0.9
+profileid=2
+codec=H264
+resolution=640x352
+framerate=10
+qualitymode=CBR
+bitrate=1024
+
+## video.cgi?profileid=3 [200]
+vprofileformat=0.9
+profileid=3
+codec=MJPEG
+resolution=640x352
+framerate=5
+qualitymode=Fixquality
+quality=85
+
+## video.cgi?profileid=4 [200]
+vprofileformat=0.9
+profileid=4
+codec=MPEG4
+resolution=320x176
+framerate=5
+qualitymode=CBR
+bitrate=384
+
+## rtspurl.cgi?profileid=1 [200]
+profileid=1
+urlentry=play1.sdp
+
+## rtspurl.cgi?profileid=2 [200]
+profileid=2
+urlentry=play2.sdp
+
+## rtspurl.cgi?profileid=3 [200]
+profileid=3
+urlentry=play3.sdp
+
+## rtspurl.cgi?profileid=4 [200]
+profileid=4
+urlentry=3gpp
+
+## audio.cgi?profileid=1 [200]
+profileid=1
+codec=PCM
+samplerate=8
+channel=1
+bitrate=128
+
+## audio.cgi?profileid=2 [200]
+profileid=2
+codec=ADPCM
+samplerate=8
+channel=1
+bitrate=32
+
+## audio.cgi?profileid=3 [200]
+profileid=3
+codec=AAC
+samplerate=8
+channel=1
+bitrate=16
+

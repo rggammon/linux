@@ -1,0 +1,104 @@
+[    0.000000] Booting Linux on physical CPU 0x0
+[    0.000000] Linux version 7.3.9 (ai@forge-hel1) (arm-openipc-linux-musleabi-gcc.br_real (Buildroot -g0717d17) 13.3.0, GNU ld (GNU Binutils) 2.40) #1 Sun Dec 20 10:42:58 UTC 2026
+[    0.000000] CPU: FA626TE [66056261] revision 1 (ARMv5TE), cr=0000797f
+[    0.000000] CPU: VIVT data cache, VIVT instruction cache
+[    0.000000] OF: fdt: Machine model: Grain Media GM8126 IP camera
+[    0.000000] Memory policy: Data cache writeback
+[    0.000000] cma: Reserved 24 MiB at 0x06400000
+[    0.000000] OF: reserved mem: 0x07ff7000..0x07ffefff (32 KiB) map non-reusable ramoops@7ff7000
+[    0.000000] OF: reserved mem: 0x07fff000..0x07ffffff (4 KiB) map non-reusable bootcount@7fff000
+[    0.000000] Zone ranges:
+[    0.000000]   Normal   [mem 0x0000000000000000-0x0000000007ffffff]
+[    0.000000] Movable zone start for each node
+[    0.000000] Early memory node ranges
+[    0.000000]   node   0: [mem 0x0000000000000000-0x0000000007ffffff]
+[    0.000000] Initmem setup node 0 [mem 0x0000000000000000-0x0000000007ffffff]
+[    0.000000] pcpu-alloc: s0 r0 d32768 u32768 alloc=1*32768
+[    0.000000] pcpu-alloc: [0] 0 
+[    0.000000] Kernel command line: mem=128M console=ttyS0,115200 root=/dev/ram0 mtdparts=nor-flash:-(vendor)ro
+[    0.000000] printk: log buffer data + meta data: 65536 + 204800 = 270336 bytes
+[    0.000000] Dentry cache hash table entries: 16384 (order: 4, 65536 bytes, linear)
+[    0.000000] Inode-cache hash table entries: 8192 (order: 3, 32768 bytes, linear)
+[    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 32768
+[    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+[    0.000000] SLUB: HWalign=32, Order=0-3, MinObjects=0, CPUs=1, Nodes=1
+[    0.000000] NR_IRQS: 16, nr_irqs: 16, preallocated irqs: 16
+[    0.000000] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns
+[    0.000000] clocksource: FTTMR010-TIMER2: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 14157484788 ns
+[    0.000003] sched_clock: 32 bits at 135MHz, resolution 7ns, wraps every 15907286524ns
+[    0.000080] Switching to timer-based delay loop, resolution 7ns
+[    0.000568] Calibrating delay loop (skipped), value calculated using timer frequency.. 270.00 BogoMIPS (lpj=1350000)
+[    0.000629] CPU: Testing write buffer coherency: ok
+[    0.000809] pid_max: default: 32768 minimum: 301
+[    0.001381] Mount-cache hash table entries: 1024 (order: 0, 4096 bytes, linear)
+[    0.001450] Mountpoint-cache hash table entries: 1024 (order: 0, 4096 bytes, linear)
+[    0.002453] VFS: Finished mounting rootfs on nullfs
+[    0.008727] Setting up static identity map for 0x8200 - 0x8248
+[    0.009939] Memory: 94204K/131072K available (3775K kernel code, 288K rwdata, 1068K rodata, 176K init, 125K bss, 11732K reserved, 24576K cma-reserved)
+[    0.011504] devtmpfs: initialized
+[    0.018397] posixtimers hash table entries: 512 (order: 0, 2048 bytes, linear)
+[    0.018478] futex hash table entries: 256 (3072 bytes on 1 NUMA nodes, total 3 KiB, linear).
+[    0.022769] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    0.024326] DMA: preallocated 256 KiB pool for atomic coherent allocations
+[    0.028555] pstore: Using crash dump compression: deflate
+[    0.028604] printk: legacy console [ramoops-1] enabled
+[    0.029610] pstore: Registered ramoops as persistent store backend
+[    0.029680] ramoops: using 0x8000@0x7ff7000, ecc: 0
+[    0.034081] /soc/i2c@99600000/camera@21: Fixed dependency cycle(s) with /soc/video@90b00000
+[    0.034204] /soc/video@90b00000: Fixed dependency cycle(s) with /soc/i2c@99600000/camera@21
+[    0.047059] pl08xdmac 92600000.dma-controller: FTDMAC020 1.21 rel 0
+[    0.047151] pl08xdmac 92600000.dma-controller: FTDMAC020 8 channels, has built-in bridge, AHB0 and AHB1, supports linked lists
+[    0.047534] pl08xdmac 92600000.dma-controller: initialized 8 virtual memcpy channels
+[    0.047681] pl08xdmac 92600000.dma-controller: initialized 16 virtual slave channels
+[    0.053142] pl08xdmac 92600000.dma-controller: DMA: PL080 rev0 at 0x92600000 irq 17
+[    0.053960] pps_core: LinuxPPS API ver. 1 registered
+[    0.054026] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
+[    0.054161] PTP clock support registered
+[    0.057305] clocksource: Switched to clocksource FTTMR010-TIMER2
+[    0.064371] NET: Registered PF_INET protocol family
+[    0.065044] IP idents hash table entries: 2048 (order: 2, 16384 bytes, linear)
+[    0.066820] tcp_listen_portaddr_hash hash table entries: 1024 (order: 0, 4096 bytes, linear)
+[    0.066947] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[    0.067043] TCP established hash table entries: 1024 (order: 0, 4096 bytes, linear)
+[    0.067148] TCP bind hash table entries: 1024 (order: 1, 8192 bytes, linear)
+[    0.067241] TCP: Hash tables configured (established 1024 bind 1024)
+[    0.067725] UDP hash table entries: 256 (order: 1, 8192 bytes, linear)
+[    0.068364] NET: Registered PF_UNIX/PF_LOCAL protocol family
+[    0.070552] RPC: Registered named UNIX socket transport module.
+[    0.070625] RPC: Registered udp transport module.
+[    0.070662] RPC: Registered tcp transport module.
+[    0.070698] RPC: Registered tcp-with-tls transport module.
+[    0.070735] RPC: Registered tcp NFSv4.1 backchannel transport module.
+[    0.073672] Unpacking initramfs...
+[    0.077576] workingset: timestamp_bits=30 (anon: 25) max_order=15 bucket_order=0 (anon: 0)
+[    0.078197] squashfs: version 4.0 (2009/01/31) Phillip Lougher
+[    0.079747] jffs2: version 2.2. (NAND) © 2001-2006 Red Hat, Inc.
+[    0.084357] pinctrl-single 99000044.pinctrl: 352 pins, size 44
+[    0.110067] Serial: 8250/16550 driver, 4 ports, IRQ sharing disabled
+[    0.127818] printk: console [ttyS0] disabled
+[    0.129191] 98300000.serial: ttyS0 MMIO32:0x98300000 (irq = 21, base_baud = 117187) is a 16550A
+[    0.130070] printk: console [ttyS0] enabled
+[    0.241361] 1 cmdlinepart partitions found on MTD device nor-flash
+[    0.241443] Creating 1 MTD partitions on "nor-flash":
+[    0.241499] 0x000000000000-0x000001000000 : "vendor"
+[    0.599111] ftmac100 92500000.ethernet eth0: irq 22, mapped at (ptrval)
+[    0.599270] ftmac100 92500000.ethernet eth0: generated random MAC address ae:7d:40:b7:f1:68
+[    0.599782] i2c_dev: i2c /dev entries driver
+[    0.623892] ftwdt010-wdt 99200000.watchdog: error -6: IRQ index 0 not found
+[    0.625949] ftwdt010-wdt 99200000.watchdog: FTWDT010 watchdog driver enabled
+[    0.648545] NET: Registered PF_PACKET protocol family
+[    0.713818] clk: Disabling unused clocks
+[    0.812891] Freeing initrd memory: 4844K
+[    0.814274] Freeing unused kernel image (initmem) memory: 176K
+[    0.814357] Kernel memory protection not selected by kernel config.
+[    0.814415] Run /init as init process
+[    0.814457]   with arguments:
+[    0.814479]     /init
+[    0.814503]   with environment:
+[    0.814522]     HOME=/
+[    0.814545]     TERM=linux
+[   98.247484] random: crng init done
+[  114.569356] ftmac100 92500000.ethernet eth0: link 100 Mbit/s, full duplex
+[  119.812216] mc: Linux media interface: v0.10
+[  119.883909] videodev: Linux video capture interface: v2.00
+[  120.254951] gm-mcp200 94000000.video-codec: H.264 encoder on video0

@@ -1,0 +1,8 @@
+MemTotal:         124360 kB
+MemFree:          109832 kB
+MemAvailable:     108144 kB
+Buffers:               0 kB
+Cached:             6696 kB
+              total        used        free      shared  buff/cache   available
+Mem:         124360        7104      109800         376        7456      108108
+Swap:             0           0           0
