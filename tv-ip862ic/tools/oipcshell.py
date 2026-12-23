@@ -1,11 +1,11 @@
 """Serial shell helper for an OpenIPC RAM boot on the camera (115200 8N1).
 
     from oipcshell import Shell
-    sh = Shell('COM10', logfile)      # logs in if needed using the password file
+    sh = Shell(port, logfile)        # logs in if needed using the password file
     print(sh.run('dmesg | tail'))
 
-The root password lives in %TEMP%\\openipc-ramboot-pw.txt (a throwaway for
-a RAM-only system). On a first login it is generated and set.
+CAM_RAM_PASSWORD overrides the password file (default:
+~/camlogs/openipc-ramboot-pw.txt). This is a throwaway for a RAM-only system.
 """
 import os
 import re
@@ -15,60 +15,84 @@ import time
 
 import serial
 
-PWFILE = os.path.join(os.environ.get("TEMP", "."), "openipc-ramboot-pw.txt")
+PWFILE = os.path.expanduser(os.environ.get(
+    "CAM_RAM_PASSWORD",
+    os.path.join(os.environ.get("CAM_LOGS", "~/camlogs"), "openipc-ramboot-pw.txt"),
+))
 PROMPT = re.compile(rb"root@openipc-gm8126:[^\n]*# ?$")
 
 
 class Shell:
-    def __init__(self, port, logfile):
-        self.s = serial.Serial(port, 115200, timeout=0.2)
+    def __init__(self, port, logfile, *, connection=None, login=True):
+        self.s = connection if connection is not None else serial.Serial(
+            port, 115200, timeout=0.05, exclusive=True)
         self.log = open(logfile, "ab")
-        self._login()
-        self.run("stty -echo 2>/dev/null; cd /", 10)
+        if login:
+            self.login()
 
-    def _read(self, until, timeout):
+    def _read(self, until, timeout, *, record=True):
         buf = b""
-        end = time.time() + timeout
-        while time.time() < end:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
             d = self.s.read(8192)
             if d:
                 buf += d
-                self.log.write(d)
-                self.log.flush()
+                if record:
+                    self.log.write(d)
+                    self.log.flush()
                 if any(re.search(u, buf) for u in until):
-                    break
-        return buf
+                    return buf
+        raise TimeoutError(f"serial timeout after {timeout}s")
 
-    def _login(self):
-        self.s.write(b"\r")
-        out = self._read([rb"login: $", PROMPT], 5)
-        if PROMPT.search(out):
-            return
-        self.s.write(b"root\r")
-        out = self._read([rb"New password:", rb"Password:", PROMPT], 15)
-        if b"New password:" in out:
-            pw = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(14))
-            open(PWFILE, "w").write(pw)
-            self.s.write(pw.encode() + b"\r")
-            self._read([rb"Retype password:"], 10)
-            self.s.write(pw.encode() + b"\r")
-            self._read([PROMPT], 30)
-        elif b"Password:" in out:
-            self.s.write(open(PWFILE).read().strip().encode() + b"\r")
-            self._read([PROMPT], 20)
-
-    def run(self, cmd, timeout=60):
-        mark = f"__END{int(time.time() * 1000)}__"
-        # The GM8126 UART drops input when a whole line arrives at once; pace it.
-        data = (cmd + f"; echo {mark}\r").encode()
+    def send(self, line):
+        # The GM8126 UART drops input when a whole line arrives at once.
+        data = (line + "\r").encode()
         for i in range(0, len(data), 8):
             self.s.write(data[i:i + 8])
             self.s.flush()
             time.sleep(0.01)
-        buf = self._read([(mark + r"\r?\n").encode()], timeout)
+
+    def login(self):
+        self._login()
+        self.run("stty -echo; cd /", 10)
+
+    def _login(self):
+        self.s.write(b"\r")
+        out = self._read([rb"login: *$", PROMPT], 15)
+        if PROMPT.search(out):
+            return
+        self.send("root")
+        out = self._read([rb"New password:", rb"Password:", PROMPT], 15)
+        if b"New password:" in out:
+            pw = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(20))
+            os.makedirs(os.path.dirname(os.path.abspath(PWFILE)), mode=0o700, exist_ok=True)
+            fd = os.open(PWFILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(pw)
+            self.send(pw)
+            self._read([rb"Retype password:"], 10, record=False)
+            self.send(pw)
+            self._read([PROMPT], 30, record=False)
+        elif b"Password:" in out:
+            with open(PWFILE) as f:
+                self.send(f.read().strip())
+            self._read([PROMPT], 20, record=False)
+
+    def run(self, cmd, timeout=60):
+        mark = "__END" + secrets.token_hex(8) + "__"
+        # Keep the literal completion marker out of the echoed input.
+        self.send(cmd + f"; printf '\\n%s%s:%s\\n' '{mark[:8]}' '{mark[8:]}' \"$?\"")
+        pattern = re.compile(rb"\r?\n" + mark.encode() + rb":([0-9]+)\r?\n")
+        buf = self._read([pattern], timeout)
+        match = pattern.search(buf)
         lines = buf.decode(errors="replace").replace("\r", "").split("\n")
         keep = [l for l in lines if mark not in l and not re.match(r"^root@openipc-gm8126:.*# ?$", l)]
-        return "\n".join(keep).strip("\n")
+        output = "\n".join(keep).strip("\n")
+        if int(match.group(1)):
+            raise RuntimeError(f"camera command failed ({match.group(1).decode()}): {cmd}\n{output}")
+        return output
 
     def close(self):
         self.s.close()
+        self.log.close()
