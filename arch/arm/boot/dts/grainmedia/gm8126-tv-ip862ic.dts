@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/dts-v1/;
+
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+#include <dt-bindings/media/video-interfaces.h>
+
+#include "gm8126.dtsi"
+
+/ {
+	model = "TRENDnet TV-IP862IC";
+	compatible = "trendnet,tv-ip862ic", "grainmedia,gm8126";
+
+	aliases {
+		serial0 = &uart0;
+		ethernet0 = &ethernet;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	keys {
+		compatible = "gpio-keys";
+
+		button-reset {
+			label = "Reset";
+			linux,code = <KEY_RESTART>;
+			gpios = <&gpio0 27 GPIO_ACTIVE_LOW>;
+		};
+
+		button-wps {
+			label = "WPS";
+			linux,code = <KEY_WPS_BUTTON>;
+			gpios = <&gpio0 28 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led-status {
+			function = LED_FUNCTION_STATUS;
+			label = "tv-ip862ic:status";
+			gpios = <&gpio0 22 GPIO_ACTIVE_LOW>;
+			default-state = "keep";
+		};
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x00000000 0x08000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		ramoops@7ff7000 {
+			compatible = "ramoops";
+			reg = <0x07ff7000 0x8000>;
+			record-size = <0x1000>;
+			console-size = <0x1000>;
+			pmsg-size = <0x1000>;
+		};
+
+		bootcount@7fff000 {
+			reg = <0x07fff000 0x1000>;
+		};
+	};
+
+	sound {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "TV-IP862IC";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,bitclock-master = <&codec_dai>;
+		simple-audio-card,frame-master = <&codec_dai>;
+
+		simple-audio-card,cpu {
+			sound-dai = <&i2s>;
+		};
+
+		codec_dai: simple-audio-card,codec {
+			sound-dai = <&adda>;
+		};
+	};
+};
+
+&adda {
+	status = "okay";
+};
+
+&cap0 {
+	/delete-property/ pinctrl-names;
+	/delete-property/ pinctrl-0;
+	status = "disabled";
+};
+
+&ethernet {
+	status = "okay";
+};
+
+&gpio0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&board_gpio_pins>;
+	gpio-reserved-ranges = <19 1>;
+	gpio-line-names =
+		"", "", "", "", "", "", "ir-cut-enable", "",
+		"", "", "", "", "", "", "", "",
+		"", "", "", "", "ir-cut-direction", "", "status-led", "",
+		"", "", "", "reset-button", "wps-button", "digital-input", "", "";
+};
+
+&h264e {
+	status = "okay";
+};
+
+&i2c0 {
+	status = "okay";
+
+	/* The unbound PTZ controller is at 0x13; no DT binding exists yet. */
+	camera@30 {
+		compatible = "ovti,ov9710";
+		reg = <0x30>;
+		clocks = <&pmu GM8126_CLK_CMOS>;
+		assigned-clocks = <&pmu GM8126_CLK_CMOS>;
+		assigned-clock-rates = <24545455>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sensor_bayer_pins &sensor_xclk_pins>;
+
+		port {
+			ov9710_out: endpoint {
+				bus-type = <MEDIA_BUS_TYPE_PARALLEL>;
+				bus-width = <10>;
+				data-shift = <0>;
+				hsync-active = <1>;
+				vsync-active = <1>;
+			};
+		};
+	};
+};
+
+&i2s {
+	status = "okay";
+};
+
+&pinctrl {
+	board_gpio_pins: board-gpio-pins {
+		/* LED and buttons/DI only: do not mux GPIO0[19] or either IR-cut pin. */
+		pinctrl-single,bits = <0x1c 0x00015000 0x0003fe00>;
+	};
+
+	sensor_bayer_pins: sensor-bayer-pins {
+		pinctrl-single,bits =
+			<0x10 0xaaaaa800 0xfffffc00>,
+			<0x14 0x00aa0000 0x00ff0000>;
+	};
+
+	sensor_xclk_pins: sensor-xclk-pins {
+		pinctrl-single,bits = <0x14 0x00000002 0x00000003>;
+	};
+};
+
+&sdc {
+	bus-width = <4>;
+	broken-cd;
+	disable-wp;
+	status = "okay";
+};
+
+&spi0 {
+	cs-gpios = <&gpio0 14 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	flash@0 {
+		compatible = "jedec,spi-nor";
+		reg = <0>;
+		spi-max-frequency = <30000000>;
+		label = "nor-flash";
+	};
+};
+
+&uart0 {
+	status = "okay";
+};
