@@ -192,7 +192,7 @@ On geoduck-tools:
 
 | What | Where |
 |---|---|
-| GM8126 datasheet (text) | `/mnt/scratch/geoduck-tmp/gm8126-ds.txt` (Ch. 20 ISP; capture/scaler chapters; Ch. 10 DMA) |
+| GM8126 datasheet rev 0.4 (private split reference) | `/mnt/scratch/geoduck-tmp/gm8126-ds/` on geoduck-tools; `~/ref/gm8126-ds/` on laptop. Start with `README.md`, look registers up in `registers.tsv`, then read the chapter; use `figures.tsv` and `figures/pNNN.png` for diagrams (text is scrambled). Ch. 4 PMU, 19 capture, 20 ISP, 22 scaler, 26 I2C, 27 GPIO. Cite section/PDF page; never commit or publish the document. |
 | Datasheet PDF, TRENDnet GPL (2.6.28 kernel, BurnIn SDK, vendor U-Boot) | `/mnt/ryan/trendnet-camera/vendor/tv862i-GPL/` |
 | BurnIn bare-metal ISP/capture/I2C sensor code (OV9655) | `.../tv862i-GPL/burnin_sdk1.1/burnin/code/{isp,I2C_CMOS,VideoCapture,scaler}` ("All rights reserved": read, don't copy) |
 | Stock firmware unpacked (vendor modules, `dvr/isp_conf/isp_ov9710.cfg`) | `/mnt/scratch/geoduck-tmp/trendnet-fw-1.0.1/unpacked/rootfs/` |
@@ -220,7 +220,7 @@ Open code to read:
 
 ### `isp_ov9710.cfg` in brief
 
-INI, 25 `[ISP_*]` sections, mostly raw ISP210 register values (checked: `FCS_PROP`
+INI, 24 `[ISP_*]` sections, mixing register parameters and software policy (checked: `FCS_PROP`
 -> `+0xE0`, `SHDC OFFSET` -> `+0x70`, `RB_KXU` -> `+0x440` match the stock dump).
 `ISP_INFO` (ISP210P, OV9710, GM_AE, GM_AWB), `ISP_FUNC` (block enable mask
 `0x00703A39`), `ISP_ADJ` (8 gain thresholds -> NR/sharpness/crosstalk/DPC
@@ -245,6 +245,15 @@ and, where it makes sense, a small PR. Update this plan's status table at the en
   worth using for Stage 3.
 - A one-command "build, stage to TFTP, net-boot, run a test, collect logs" loop.
 
+**QEMU decision (Stage 1, 2026-12-23):** useful for stock boot and ordered
+initialization/I2C tracing, not Stage 3 image/DMA/sync acceptance. Stock boot
+logged ISP writes without a status-bit patch. The available `ov9715` stub has
+16-bit register indices/ID at 0x300a; OV9710 needs an 8-bit-index stub with ID
+at 0x0a. That corrected stub yielded 51 sensor writes and 7,428 ISP writes in
+0x92300000-0x92304fff. ISP remains unimplemented: zero reads corrupt RMW
+results and no ISP frames/IRQs are produced. No QEMU source changes made.
+See `tv-ip862ic/notes/stage-1-architecture.md` for reproduction and limits.
+
 **Exit:** a kernel built from this branch net-boots from the Linux lab host,
 and a script returns the camera to stock afterwards.
 
@@ -261,35 +270,83 @@ and a script returns the camera to stock afterwards.
 - Map `isp_ov9710.cfg` sections to ISP210 registers (Table 20-2).
 
 **Deliverables:** architecture note (media graph, register ownership: which
-driver touches what), cfg -> register map. Then update the #846 issue body
-with the chosen direction (owner approves the text first).
+driver touches what), cfg -> register map. Completed research:
+`tv-ip862ic/notes/stage-1-architecture.md` and
+`tv-ip862ic/notes/stage-1-isp-register-map.md`. No issue update in this stage;
+owner approval is still required before posting anything to #846.
+
+**Findings:** stock capture, not ISP image DMA, owns frame output. ISP
+statistics do use separate DMA buffers (vendor sizes recorded in the note);
+they can remain disabled for the first fixed-exposure/WB experiment.
+ISP -> cap0 local-video bus is strongly supported, but exact wiring is not
+drawn in the inspected figures and needs a RAM-boot selector test.
+CAP +0x3c path source selectors must change from 1 (`0x4140`) to 2
+(stock `0x8180`), including per-frame list writes; changing only +0x44
+embedded-sync bit is insufficient. Stock SRCIF is `0x00080000`, and vendor
+code selects cap0 PMU +0x28[21:20]=0. Sensor XCLK is PLL2 / CMOS divider at
+PMU +0x70[29:24], not the ISP/VCAP MCLK divider at +0x7c[15:12].
+The ISP's own YUV/raw image DMA is a datasheet-supported, untested diagnostic
+fallback, not a decision to replace capture ownership.
 
 ### Stage 2: OV9710 sensor driver + board DTS
 
 - V4L2 sub-device driver `drivers/media/i2c/ov9710.c`: power/reset, ID check,
-  one 1280x800 raw mode from the stock `i2cdump`, exposure/gain controls
-  (V4L2_CID_EXPOSURE, V4L2_CID_ANALOGUE_GAIN), test pattern.
+  one 1280x800 Bayer10 mode using verified initialization order, not a replay
+  of the running `i2cdump`; stock ISP expects BG at its input. Exposure/gain
+  controls (V4L2_CID_EXPOSURE, V4L2_CID_ANALOGUE_GAIN), fixed orientation
+  initially; test pattern only after its sensor control is verified.
+  No invented reset/PWDN GPIO: wiring is unknown, vendor uses software reset.
 - Board DTS `gm8126-tv-ip862ic.dts`: sensor at 0x30 on i2c0, clocks, pin-mux,
   LED, buttons, IR-cut, watchdog; MCU at 0x13 as a placeholder node.
+  Audit the direct-YUV reference cap pinctrl against Bayer pad functions.
+  Model CMOS XCLK independently of ISP/VCAP MCLK and preserve GPIO0 pin 19.
+  Describe sensor -> ISP -> capture endpoints; the later ISP crop is
+  (0,40)/1280x720, not a sensor 720p crop.
 - Draft PR (board DTS can go first: LED/buttons/IR-cut are useful alone).
 
-**Exit:** `ov9710` probes from the DTS, `v4l2-ctl`/`media-ctl` see the
-sub-device, registers match the stock dump after stream-on.
+**Exit:** `ov9710` probes and verifies ID from the DTS, fixed mode/control
+writes are checked against stock facts, and the sensor format is correct.
+Media/subdev-node visibility requires the bridge registration in Stage 3a;
+do not require a capture node or a picture from the sensor driver alone.
 
-### Stage 3a: ISP plumbing (memory, DMA, buffers)
+### Stage 3a: ISP subdev and capture-link plumbing
 
 - ISP210 platform driver skeleton (`drivers/media/platform/grainmedia/gm-isp210.c`):
-  clocks, reset, IRQ, register map, media entity and links to the sensor and
-  capture.
-- Buffer path: who writes frames to DDR (ISP210 or capture?), contiguous
-  memory needs (CMA size on a 128 MiB board), cache maintenance. Stock uses
-  `frammap.ko` for this.
-- Load a fixed register set (from the cfg) instead of running 3A.
+  power (U-Boot leaves ISP off), clocks, reset, ISP-owned IRQs/statistics
+  resources, register/LUT map, two-pad entity, sensor binding and control/
+  stream propagation. CPU register programming first; no command DMA.
+- Extend `gm-cap020` and its bridge/media registration, preserving the direct
+  YUV-sensor route: negotiate ISP output 1280x720 instead of hardcoded
+  640x480/width-minus-two; local-video source 2 at CAP +0x3c in startup
+  and frame-list writes; separate-sync SRCIF +0x44; documented clock source.
+  Audit the names/values listed in the architecture note against Ch. 19;
+  do not delete stock ALBUM/DI/list-mode behavior on documentation alone.
+- Capture retains vb2 frame buffers, linked-list DMA and IRQ32. ISP owns
+  its optional statistics DMA/IRQs, not a duplicate full-frame queue.
+  For the first experiment disable ISP image DTO, DFS and all statistics:
+  no ISP DMA buffers required then. Allocate DMA-API statistics storage
+  before enabling those engines in later work; never reuse stock addresses.
+- Fixed sensor exposure/gain and ISP WB/black/matrices/geometry first;
+  bypass optional uninitialized LUT/3A blocks. Follow the ordered checklist
+  in the register-map note. Arm capture before upstream streaming.
+- Budget packed720p frame memory (1,843,200 bytes per buffer) with encoder
+  allocations and actual available kernel RAM before choosing CMA.
+  Use DMA/vb2 APIs and cache synchronization, not vendor `frammap`.
+
+**Exit:** coherent sensor -> ISP -> capture graph and safe start/stop/error
+paths; RAM-boot validation distinguishes local-video selectors 1 vs 2.
+QEMU traces do not count as frame/DMA acceptance.
 
 ### Stage 3b: first frame
 
-- Stream on; dump a raw or YUV frame to SD/TFTP; check against the stock
-  pipeline (same scene, same registers). Fixed exposure/WB is fine.
+- Stream on; capture a packed YUV 1280x720 frame from the ISP's centered
+  1280x800 crop, privately save to SD/TFTP, and check exact length, geometry,
+  chroma order/range and repeated start/stop. Fixed exposure/WB is fine;
+  validate ISP counters/sizes and capture DMA completion separately.
+- If local-video handoff remains blocked, stop with measurements and ask
+  the owner before implementing the assessed ISP-direct YUV/raw DMA
+  diagnostic fallback. Its pitch/raw12 packing and completion path still
+  need hardware validation; it is not the selected production architecture.
 - Feed the frame to `gm-mcp200` and write an `.h264` file.
 
 **Exit:** a recognisable image, and an H.264 file that plays.
@@ -297,7 +354,8 @@ sub-device, registers match the stock dump after stream-on.
 ### Stage 4: streaming with divinus
 
 - divinus backend for GM8126 (V4L2 capture + `gm-mcp200`), based on
-  `ak_v4l2.c`. Basic RTSP at 1280x800 (and maybe a sub-stream via the scaler).
+  `ak_v4l2.c`. Basic RTSP at the proven 1280x720 ISP crop (and maybe a
+  sub-stream via the scaler).
 - Package for the OpenIPC firmware build.
 
 **Exit:** VLC plays RTSP from the camera on OpenIPC.
@@ -337,8 +395,8 @@ sub-device, registers match the stock dump after stream-on.
 
 | Stage | Status | Notes |
 |---|---|---|
-| 0 Lab and tools | loop working; QEMU check deferred | Linux `bbt.py`: branch-HEAD build, RAM boot, matching modules, MCP200 + OV9710 ID smoke, logs, automatic stock recovery verified 2026-12-23. See `tv-ip862ic/notes/stage-0-build-boot-test.md`. Legacy loader tools remain historical; QEMU evaluation is separate work. |
-| 1 Data path | not started | |
+| 0 Lab and tools | loop working; QEMU research decision made | Linux `bbt.py` recovery loop verified 2026-12-23. QEMU stock ISP/I2C init tracing works without a source patch, but ISP DMA/video is unimplemented; use hardware for Stage 3. See Stage 0 note and Stage 1 architecture. |
+| 1 Data path | research complete; hardware discriminators recorded | Capture frame DMA / ISP statistics DMA established; local-video link strongly supported, needs selector test. Separate sync alone is insufficient: CAP +0x3c source 2 is key. All 24 cfg sections mapped (corrected count), ordered init, statistics sizes, ISP-DMA fallback assessment and Anyka comparison in both Stage 1 notes. No driver changes, hardware access or issue posts. |
 | 2 Sensor + DTS | not started | |
 | 3a ISP plumbing | not started | |
 | 3b First frame | not started | |

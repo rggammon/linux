@@ -83,5 +83,21 @@ sh -n tv-ip862ic/tools/bbt-build.sh tv-ip862ic/tools/bbt-smoke.sh
 ```
 
 QEMU/ISP modeling evaluation and general conversion of the historical Windows
-loader tools were not part of this build/boot/test task. Stage 0's loop works;
-the QEMU decision remains open for the coordinating chat.
+loader tools were not part of the original build/boot/test task.
+
+## QEMU decision added by Stage 1 (2026-12-23)
+
+**measured**, emulation only: scrubbed stock flash boots in qemu-bench and
+logs ordered ISP initialization with `-d unimp`, without a source patch.
+An 8-bit-index sensor stub also captures OV9710 I2C writes. The available
+`ov9715` catalogue entry is not equivalent: its index width and ID-register
+location differ. **vendor code**, open QEMU: the existing generic sensor
+device can be configured correctly on the command line.
+
+**measured**, emulation only: the ISP is unimplemented, reads return zero,
+read-modify-write values lose state, and it produces no frames/IRQs.
+**guess**, planning decision: use QEMU for init-order/control research, not
+Stage 3 DMA/sync/image acceptance. Keep the hardware RAM-boot loop above as
+the acceptance environment. Reproduction, counts, limitations and the
+hardware-test unknowns are in
+[Stage 1 architecture](stage-1-architecture.md) and its companion register map.
