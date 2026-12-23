@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Grain Media GM8126 clocks, as the boot loader left them: the rates are
- * read from the PMU once. The gates are those the vendor kernel's and
- * modules' PMU tables name; a set bit stops the clock.
+ * Grain Media GM8126 clocks: core rates are read from the PMU once;
+ * peripheral dividers and gates are controlled here. Gate bits follow the
+ * vendor modules' PMU tables; a set bit stops the clock.
  *
  * PLL1 reads back shifted left by one from where it is written (vendor
  * U-Boot board/gm/gm8126).
@@ -106,8 +106,10 @@ static struct clk_hw *__init gm8126_register_cmos(void __iomem *base)
 		goto unregister_mux;
 	}
 
+	/* Legacy boards still consume this output through a fixed-clock node. */
 	gate = clk_hw_register_gate(NULL, "cmos_gate", "cmos_div",
-				    CLK_SET_RATE_PARENT, base + PMU_GATE_APB,
+				    CLK_SET_RATE_PARENT | CLK_IGNORE_UNUSED,
+				    base + PMU_GATE_APB,
 				    26, CLK_GATE_SET_TO_DISABLE,
 				    &gm8126_gate_lock);
 	if (IS_ERR(gate)) {
@@ -116,7 +118,8 @@ static struct clk_hw *__init gm8126_register_cmos(void __iomem *base)
 	}
 
 	out = clk_hw_register_gate(NULL, "cmos", "cmos_gate",
-				   CLK_SET_RATE_PARENT, base + PMU_OUTPUT,
+				   CLK_SET_RATE_PARENT | CLK_IGNORE_UNUSED,
+				   base + PMU_OUTPUT,
 				   OUTPUT_CMOS_SHIFT, 0, &gm8126_gate_lock);
 	if (!IS_ERR(out))
 		return out;
