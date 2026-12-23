@@ -179,15 +179,15 @@ class Camera:
             raise RuntimeError(f"Camera SHA256 mismatch: {remote}")
 
     def test(self, manifest, test_name, digest):
-        release = self.shell.run("uname -r").strip()
-        if release != manifest["release"]:
-            raise RuntimeError(f'Booted {release}, expected {manifest["release"]}')
-        name = next(n for n in manifest["files"] if n.startswith("modules-"))
-        self.fetch(name, "/tmp/bbt-modules.tgz", manifest["files"][name])
-        self.shell.run("cd / && gunzip -c /tmp/bbt-modules.tgz | tar x", 60)
-        self.shell.run(f"test -d /lib/modules/{shlex.quote(release)} && depmod -a", 60)
-        self.fetch(test_name, "/tmp/bbt-test.sh", digest)
         try:
+            release = self.shell.run("uname -r").strip()
+            if release != manifest["release"]:
+                raise RuntimeError(f'Booted {release}, expected {manifest["release"]}')
+            name = next(n for n in manifest["files"] if n.startswith("modules-"))
+            self.fetch(name, "/tmp/bbt-modules.tgz", manifest["files"][name])
+            self.shell.run("cd / && gunzip -c /tmp/bbt-modules.tgz | tar x", 60)
+            self.shell.run(f"test -s /lib/modules/{shlex.quote(release)}/modules.dep", 60)
+            self.fetch(test_name, "/tmp/bbt-test.sh", digest)
             print(self.shell.run("sh /tmp/bbt-test.sh", self.args.test_timeout), flush=True)
         finally:
             # Interrupt a timed-out test before trying to collect dmesg.
