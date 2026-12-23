@@ -38,21 +38,34 @@ Three roles. They can be on one machine.
 
 | Role | What | Current choice |
 |---|---|---|
-| Lab host | USB-serial to camera console, TFTP server, chat runs here | Linux laptop (moving from the Windows PC) |
-| Build host | Cross toolchain, kernel tree | geoduck-tools LXC, or the lab host itself |
-| Camera | 192.168.50.6, console on its serial header | on the bench |
+| Lab host | USB-serial to camera console, TFTP server, chat runs here | `blobfish` laptop (`ssh sumo-host`), Debian 13, 192.168.50.217 wired (.63 Wi-Fi); 2 cores/3 GB, so don't build kernels here |
+| Build host | Cross toolchain, kernel tree | geoduck-tools LXC (`ssh geoduck-tools-ryan`; it has `gh` auth for pushing) |
+| Camera | 192.168.50.6, console on its serial header | on the bench, cabled to blobfish |
 
 ### Lab host (Linux)
 
-- Packages: `python3-serial tftpd-hpa u-boot-tools gcc-arm-linux-gnueabi
-  device-tree-compiler picocom` (+ `build-essential bc bison flex libssl-dev`
-  if it builds too).
-- Serial: FTDI 3.3 V, TX/RX/GND only (leads are fragile; they have broken once).
-  Usually `/dev/ttyUSB0`; add the user to `dialout`.
-  - Our U-Boot and OpenIPC: **115200**. Stock vendor U-Boot/kernel: **38400**.
-  - Catch our U-Boot with Ctrl-C during its 2 s autoboot.
-- TFTP: serve a directory (e.g. `/srv/tftp`) containing the kernel `uImage` and
-  `rootfs.cpio.uImage`.
+Set up 2026-12-23 on blobfish:
+
+- Installed: `python3-serial python3-paramiko picocom tftpd-hpa u-boot-tools gh`
+  (`arm-linux-gnueabi-gcc` was already there). User `ryan` is in `dialout`;
+  passwordless sudo works on the laptop (this is not the NAS).
+- Serial: FTDI FT232R, 3.3 V, TX/RX/GND only (leads are fragile; they have broken
+  once). Use the stable path
+  `/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A9842D9U-if00-port0` (= `/dev/ttyUSB0`).
+  - Our U-Boot and OpenIPC: **115200**. Stock vendor U-Boot/kernel: **38400**
+    (stock console is a root shell, prompt `#`).
+  - Catch our U-Boot with Ctrl-C during its 2 s autoboot (`Hit Ctrl-C`, prompt `OpenIPC # `).
+  - Interactive: `picocom -b 115200 /dev/ttyUSB0` (Ctrl-A Ctrl-X quits).
+- TFTP: `tftpd-hpa` serving `/srv/tftp` (owned by `ryan`); staged there:
+  `uImage.gm8126-base`, `rootfs.cpio.uImage`, `modules-base.tgz`.
+- Repo: sparse clone of this branch at `~/src/linux` (only `PLAN.md` and
+  `tv-ip862ic/`; `git sparse-checkout disable` for the full tree). No push auth
+  there: commit/push from geoduck-tools, `git pull` on the laptop.
+- Logs: `~/camlogs/`.
+- **Smoke test:** `python3 tv-ip862ic/tools/tftptest.py [server-ip]` goes stock shell ->
+  `reboot` -> catch U-Boot -> `setenv serverip` -> TFTP `uImage.gm8126-base` ->
+  CRC32 check -> `run boot_vendor` back to stock. Passed 2026-12-23 (1.1 MiB/s,
+  CRC `c450af11`).
 - **serverip:** the camera's flashed U-Boot env has `serverip=192.168.50.70`
   (the old Windows lab host). Either give the lab host that address, or each
   session run `setenv serverip <lab-host-ip>` **without `saveenv`**.
@@ -293,7 +306,7 @@ sub-device, registers match the stock dump after stream-on.
 
 | Stage | Status | Notes |
 |---|---|---|
-| 0 Lab and tools | not started | lab moving to Linux laptop |
+| 0 Lab and tools | in progress | blobfish lab host set up, TFTP smoke test passes; left: port older tools off `COM10`/Windows paths, qemu check, build-boot-test loop |
 | 1 Data path | not started | |
 | 2 Sensor + DTS | not started | |
 | 3a ISP plumbing | not started | |
