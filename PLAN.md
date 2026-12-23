@@ -1,0 +1,304 @@
+# TV-IP862IC (GM8126 + OV9710) camera support: plan
+
+Working plan for the `gm8126-tv-ip862ic` branch of rggammon/linux (based on
+OpenIPC/linux `grainmedia-gm8126`). It is written so that each stage can be
+picked up in a fresh chat with no other context. **Drop this file before
+sending any upstream PR.**
+
+Upstream tracking issue: OpenIPC/linux#846 (sensor + ISP210 structure and plan).
+
+## Goal
+
+Raw RTSP video (and later PTZ) from the TRENDnet TV-IP862IC on OpenIPC:
+
+```
+OV9710 (raw Bayer, 10-bit parallel) -> ISP210 (demosaic/3A) -> capture/scaler
+  -> /dev/videoN (YUV) -> MCP200 H.264 (/dev/video0, gm-mcp200) -> divinus RTSP
+```
+
+## Decisions so far
+
+- **ISP model: Anyka-style.** ISP pipeline and 3A live in the kernel; tuning is
+  loaded from a file (like the vendor's `isp_ov9710.cfg`); a small control
+  interface for runtime tweaks. Closest to the vendor architecture
+  (`fisp0.ko` + `fisp_gm_ae.ko`/`fisp_gm_awb.ko` + per-sensor cfg), and it has
+  precedent in OpenIPC (Anyka AK39xx). Rejected for now: rkisp1-style (3A in
+  userspace via libcamera; majestic/divinus don't use libcamera, and the 726 MHz
+  FA626 is slow).
+- **Streaming target: divinus** (MIT, official OpenIPC project). Template: its
+  Anyka V4L2 backend `src/hal/plus/ak_v4l2.c`. majestic has no GM8126 build;
+  use it only if OpenIPC builds one.
+- **Sensor driver:** a standard V4L2 sub-device for OV9710 (I2C 7-bit `0x30`,
+  chip ID `0x97 0x11`; same ID as OV9712).
+- **Small PRs per stage**, each useful alone, rather than one big drop.
+
+## Lab setup
+
+Three roles. They can be on one machine.
+
+| Role | What | Current choice |
+|---|---|---|
+| Lab host | USB-serial to camera console, TFTP server, chat runs here | Linux laptop (moving from the Windows PC) |
+| Build host | Cross toolchain, kernel tree | geoduck-tools LXC, or the lab host itself |
+| Camera | 192.168.50.6, console on its serial header | on the bench |
+
+### Lab host (Linux)
+
+- Packages: `python3-serial tftpd-hpa u-boot-tools gcc-arm-linux-gnueabi
+  device-tree-compiler picocom` (+ `build-essential bc bison flex libssl-dev`
+  if it builds too).
+- Serial: FTDI 3.3 V, TX/RX/GND only (leads are fragile; they have broken once).
+  Usually `/dev/ttyUSB0`; add the user to `dialout`.
+  - Our U-Boot and OpenIPC: **115200**. Stock vendor U-Boot/kernel: **38400**.
+  - Catch our U-Boot with Ctrl-C during its 2 s autoboot.
+- TFTP: serve a directory (e.g. `/srv/tftp`) containing the kernel `uImage` and
+  `rootfs.cpio.uImage`.
+- **serverip:** the camera's flashed U-Boot env has `serverip=192.168.50.70`
+  (the old Windows lab host). Either give the lab host that address, or each
+  session run `setenv serverip <lab-host-ip>` **without `saveenv`**.
+- Camera tools live in the private geoduck repo under `trendnet-camera/tools/`
+  (`ramboot.py`, `ouboot-ram.py`, `oipcshell.py`, `serialcon.py`,
+  `tftp-serve.py`, `camlib.py`, `stock-checks.py`). They were written on
+  Windows: port names (`COM10`) and the secrets path (`C:\geoduck\secrets.local`)
+  are hard-coded. Making them take `--port`/env vars is a Stage 0 task.
+- Secrets (camera web/telnet logins) are in `secrets.local` of the geoduck repo.
+  Never paste them into issues, commits or logs that leave the lab.
+
+### Build host
+
+- geoduck-tools (Debian Trixie LXC on the NAS): `ssh geoduck-tools-ryan`,
+  work under `/mnt/scratch/geoduck-tmp/` (**never `/tmp`**: it is RAM).
+- Kernel tree: `/mnt/scratch/geoduck-tmp/oipc-linux`, branch `gm8126-tv-ip862ic`,
+  `.config` from `/mnt/scratch/geoduck-tmp/config-321-2`.
+- Scripts copied from Windows need CRLF -> LF (`dos2unix`).
+
+### Build
+
+```sh
+make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- -j4 zImage modules grainmedia/gm8126-ipcam.dtb
+cat arch/arm/boot/zImage arch/arm/boot/dts/grainmedia/gm8126-ipcam.dtb > zImage-dtb
+mkimage -A arm -O linux -T kernel -C none -a 0x8000 -e 0x8000 -n gm8126 -d zImage-dtb uImage.gm8126
+make ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- INSTALL_MOD_PATH=$PWD/modstage modules_install
+tar -C modstage -czf modules.tgz lib/modules
+```
+
+(Swap the DTB for the TV-IP862IC board DTS once Stage 2 adds it.)
+
+### Boot (RAM only; nothing is written to flash)
+
+Flash layout today: OpenIPC nsboot + our U-Boot (rggammon/u-boot
+`gm8126-coexist`, `97b770c7`) in front of the untouched vendor images.
+`bootorder=mmc vendor`: no SD flag file -> stock TRENDnet firmware boots.
+
+- **Net boot:** catch U-Boot, then
+  `setenv serverip <lab-host>; setenv netfile_kernel uImage.gm8126; run boot_net`
+  (initramfs = `rootfs.cpio.uImage`, the OpenIPC test rootfs `test-gm8126-321-2`).
+- **SD boot:** card with `openipc/BOOT` (flag), `openipc/uImage.gm8126`,
+  `openipc/rootfs.cpio.uImage`; or `setenv sdfile_flag openipc/uImage.gm8126; run boot_mmc`.
+- **Modules into the RAM rootfs:** the rootfs expects `/lib/modules/7.3.9`
+  but our kernel is `7.3.9-g<sha>`; unpack `modules.tgz` over `/` with
+  `gunzip -c modules.tgz | tar x` (BusyBox tar has no `-z`). OpenIPC's automount
+  mounts the SD card read-write: `umount /dev/mmcblk0p1` before pulling power.
+- **Back to stock:** `reboot` or power-cycle (no SD flag -> vendor).
+- Stock reboot from the web UI: `/config/system_reboot.cgi?reboot=go` (digest auth).
+
+### Safety rules
+
+- **No flash writes** without an explicit, gated, CRC-verified plan approved by
+  the owner. No SPI programmer is on hand: a bad loader write bricks the camera.
+- **Never `saveenv`** in experiments.
+- Never drive **GPIO0 pin 19** low: it is an active-low reset line (probably
+  flash HOLD#/RESET#); low hard-hangs the board.
+- Don't read the BME block (0x92D00000) raw.
+- Don't run `sudo` on the TrueNAS host (geoduck). The container is fine.
+- The pan mechanism is mechanically strained: small PTZ moves only, never ONVIF
+  `ContinuousMove`.
+- Nothing goes to GitHub (issues, PRs, comments, pushes to OpenIPC) without the
+  owner's go-ahead. Keep the MAC address and room photos/frames out of posts.
+
+## Hardware facts
+
+| Item | Value |
+|---|---|
+| SoC | GM8126 (FA626TE, reports as GM8128 in places), 128 MiB DDR |
+| Flash | 16 MiB MX25L12845E NOR |
+| Sensor | OV9710, I2C bus 0, 7-bit `0x30`, ID `0x97 0x11`, raw Bayer 10-bit parallel, 1280x800 |
+| PTZ MCU | I2C bus 0, 7-bit `0x13` (stock code uses 8-bit `0x26`); reg `0x00`; LEDs reg `0x3B` bits 0/2 |
+| ISP210 | `0x92300000` (datasheet Ch. 20) |
+| Capture | `0x90B00000` (cap0), `0x90C00000` (cap1) |
+| Scaler | `0x92400000` |
+| H.264 (MCP200) | `0x94000000` |
+| BME | `0x92D00000` (don't read raw) |
+| GPIO0 | `0x99400000`; IR-cut: pin 20 direction, pin 6 drive enable (pulse ~2 s); LED pin 22 (active-low); buttons 27 reset / 28 WPS / 29 DI (active-low); **pin 19 = reset, keep high** |
+| PMU | `0x99000000`; pin-mux PMU `0x60` mask `0x3FE3F` <- `0x15000`, PMU `0x50` bits 11:10 cleared; stock logs "cmos clk out 24545454 Hz" |
+| WDT | IRQ 16, rising edge (merged, OpenIPC/linux#837) |
+| Light sensor | SAR ADC |
+
+Full wiring notes: geoduck `trendnet-camera/notes/tv-ip862ic-board-wiring.md`.
+
+Baseline on this branch (2026-12-22): OpenIPC kernel net-boots; OV9710 answers
+at `0x30` (so its clock already runs after U-Boot); `gm-mcp200` gives
+`/dev/video0`; `gm-cap020` loads but binds to the reference DTS's OV7725
+(0x21, absent), so no capture node.
+
+## References
+
+On geoduck-tools:
+
+| What | Where |
+|---|---|
+| GM8126 datasheet (text) | `/mnt/scratch/geoduck-tmp/gm8126-ds.txt` (Ch. 20 ISP; capture/scaler chapters; Ch. 10 DMA) |
+| Datasheet PDF, TRENDnet GPL (2.6.28 kernel, BurnIn SDK, vendor U-Boot) | `/mnt/ryan/trendnet-camera/vendor/tv862i-GPL/` |
+| BurnIn bare-metal ISP/capture/I2C sensor code (OV9655) | `.../tv862i-GPL/burnin_sdk1.1/burnin/code/{isp,I2C_CMOS,VideoCapture,scaler}` ("All rights reserved": read, don't copy) |
+| Stock firmware unpacked (vendor modules, `dvr/isp_conf/isp_ov9710.cfg`) | `/mnt/scratch/geoduck-tmp/trendnet-fw-1.0.1/unpacked/rootfs/` |
+| Vendor modules of interest | `fisp0.ko`, `fisp_common.ko`, `fisp_ov9710.ko`, `fisp_gm_ae.ko`, `fisp_gm_awb.ko`, `fcap200_isp.ko`, `fcap_common.ko`, `fscaler0.ko`, `favc_*`, `fmcp_drv.ko`, `frammap.ko` |
+| D-Link DCS-942L GPL (same SoC; platform code, no video) | `/mnt/scratch/geoduck-tmp/dlink-dcs942l/` |
+| QEMU models incl. GM8126 | `/mnt/scratch/geoduck-tmp/qemu-bench` (OpenIPC/qemu-bench) |
+
+In the geoduck repo (`trendnet-camera/notes/`):
+
+- `isp210-2026-12-18/{day,night}/`: stock ISP register windows, OV9710
+  `i2cdump`, `/proc` ISP state.
+- `stock-reference-2026-12-22/`: stock capture and scaler register dumps.
+- `openipc-uboot-coexist/README.md`: loader install, boot-loop root cause.
+
+Open code to read:
+
+- OV9712 sensor drivers (same chip ID): Xiaomi-Dafang
+  `drivers/sensors/ov9712/ov9712.c` (Ingenic, V4L2) and OpenIPC
+  `glutinium/hisi-sensors/omnivision_ov9712_plus`.
+- Anyka ISP driver (`ak39_isp2`) in OpenIPC's Anyka kernel trees: the model to
+  follow for in-kernel ISP + tuning file.
+- divinus `src/hal/plus/ak_v4l2.c`: V4L2 backend for the streaming side.
+- Mainline examples: `drivers/media/i2c/ov9650.c`, `ov772x.c` (already used by
+  `gm-cap020`), `drivers/media/platform/rockchip/rkisp1/` (structure only).
+
+### `isp_ov9710.cfg` in brief
+
+INI, 25 `[ISP_*]` sections, mostly raw ISP210 register values (checked: `FCS_PROP`
+-> `+0xE0`, `SHDC OFFSET` -> `+0x70`, `RB_KXU` -> `+0x440` match the stock dump).
+`ISP_INFO` (ISP210P, OV9710, GM_AE, GM_AWB), `ISP_FUNC` (block enable mask
+`0x00703A39`), `ISP_ADJ` (8 gain thresholds -> NR/sharpness/crosstalk/DPC
+levels), `ISP_BLC`, `ISP_RMC` (big LUT), `ISP_DPC`, `ISP_RDN`, `ISP_CTK`,
+`ISP_SHDC` (lens shading), `ISP_CDN`, `ISP_CC` (3x3 matrix, 12-bit),
+`ISP_GM` (gamma), `ISP_CS`, `ISP_CE`, `ISP_HR`, `ISP_IE`, `ISP_YCC`, `ISP_SP`,
+`ISP_SPLPF`, `ISP_FCS`, `ISP_BCS`, `ISP_AE` (empty: defaults in `fisp_gm_ae.ko`),
+`ISP_AWB` (per-mode R/G, B/G bounds and gains), `ISP_AF` (empty).
+
+## Stages
+
+Each stage: one chat, a short notes file (geoduck
+`trendnet-camera/notes/stage-N-*.md`, not in this tree), and, where it makes
+sense, a small PR. Update this plan's status table at the end of each stage.
+
+### Stage 0: lab and tools
+
+- Move serial + TFTP to the Linux lab host; set or override `serverip`.
+- Make the camera tools portable (`--port`, secrets path from env), confirm
+  `ramboot`/net-boot/console capture work from Linux.
+- Check what the qemu-bench GM8126 machine models (ISP210? capture? I2C
+  sensor stub?) and whether our kernel boots in it. Decide whether emulation is
+  worth using for Stage 3.
+- A one-command "build, stage to TFTP, net-boot, run a test, collect logs" loop.
+
+**Exit:** a kernel built from this branch net-boots from the Linux lab host,
+and a script returns the camera to stock afterwards.
+
+### Stage 1: data path and architecture
+
+- How do sensor -> ISP210 -> capture -> scaler connect on GM8126? Sources:
+  datasheet Ch. 20 and the capture chapter, `fcap200_isp.ko` symbols ("capture
+  link"), BurnIn `isp/` + `VideoCapture/`, stock register dumps, the qemu model.
+- Sensor bus: 10-bit raw parallel? sync mode, pixel clock source (PMU divider
+  for "cmos clk out 24545454 Hz"), reset/power-down GPIOs (if any).
+- Compare the GM vendor stack (fisp0 + gm_ae/gm_awb + cfg) with Anyka
+  `ak39_isp2` (entities, buffers, how tuning is loaded, control interface) and
+  with how `gm-cap020` is structured today.
+- Map `isp_ov9710.cfg` sections to ISP210 registers (Table 20-2).
+
+**Deliverables:** architecture note (media graph, register ownership: which
+driver touches what), cfg -> register map. Then update the #846 issue body
+with the chosen direction (owner approves the text first).
+
+### Stage 2: OV9710 sensor driver + board DTS
+
+- V4L2 sub-device driver `drivers/media/i2c/ov9710.c`: power/reset, ID check,
+  one 1280x800 raw mode from the stock `i2cdump`, exposure/gain controls
+  (V4L2_CID_EXPOSURE, V4L2_CID_ANALOGUE_GAIN), test pattern.
+- Board DTS `gm8126-tv-ip862ic.dts`: sensor at 0x30 on i2c0, clocks, pin-mux,
+  LED, buttons, IR-cut, watchdog; MCU at 0x13 as a placeholder node.
+- Draft PR (board DTS can go first: LED/buttons/IR-cut are useful alone).
+
+**Exit:** `ov9710` probes from the DTS, `v4l2-ctl`/`media-ctl` see the
+sub-device, registers match the stock dump after stream-on.
+
+### Stage 3a: ISP plumbing (memory, DMA, buffers)
+
+- ISP210 platform driver skeleton (`drivers/media/platform/grainmedia/gm-isp210.c`):
+  clocks, reset, IRQ, register map, media entity and links to the sensor and
+  capture.
+- Buffer path: who writes frames to DDR (ISP210 or capture?), contiguous
+  memory needs (CMA size on a 128 MiB board), cache maintenance. Stock uses
+  `frammap.ko` for this.
+- Load a fixed register set (from the cfg) instead of running 3A.
+
+### Stage 3b: first frame
+
+- Stream on; dump a raw or YUV frame to SD/TFTP; check against the stock
+  pipeline (same scene, same registers). Fixed exposure/WB is fine.
+- Feed the frame to `gm-mcp200` and write an `.h264` file.
+
+**Exit:** a recognisable image, and an H.264 file that plays.
+
+### Stage 4: streaming with divinus
+
+- divinus backend for GM8126 (V4L2 capture + `gm-mcp200`), based on
+  `ak_v4l2.c`. Basic RTSP at 1280x800 (and maybe a sub-stream via the scaler).
+- Package for the OpenIPC firmware build.
+
+**Exit:** VLC plays RTSP from the camera on OpenIPC.
+
+### Stage 5: 3A and tuning
+
+- In-kernel AE (sensor exposure/gain + ISP digital gain) and AWB (ISP210
+  statistics -> R/B gains), with the gain-indexed `ISP_ADJ` tables.
+- Tuning file loading (`request_firmware` of a converted `isp_ov9710.cfg`, or a
+  structured binary) plus a control interface.
+- Day/night: light sensor (SAR ADC) + IR-cut + mono mode.
+
+**Exit:** image quality close to stock in daylight, indoor light and IR night.
+
+### Stage 6: board features and packaging
+
+- PTZ: MCU protocol at 0x13 (stock sends relative pan/tilt; see geoduck
+  `trendnet-camera/README.md` for the CGI view of it), a small driver or a
+  userspace tool; divinus/ONVIF hook if wanted.
+- Audio (mic/speaker), Wi-Fi (RT5370 USB) already have generic drivers: check.
+- OpenIPC/builder device profile.
+
+## Cross-cutting
+
+- **Board wiring PRs.** Two places:
+  - OpenIPC/linux: the board DTS (Stage 2), the per-SoC drivers.
+  - OpenIPC/builder: a device profile
+    `devices/gm8126_lite_trendnet-tv-ip862ic/` (`br-ext-chip-grainmedia/`
+    defconfig + board config, `general/overlay/usr/share/openipc/customizer.sh`
+    for GPIOs/sensor/env). Pattern: `devices/ak3918ev300_lite_heimvision-pe3020w/`.
+  - Start a draft builder PR early and update it as the board is learned.
+- **Compare against stock** at every stage: register dumps, `i2cdump`, and
+  frames from the same scene.
+- **Keep PRs small** and independently useful (DTS, sensor, ISP skeleton, ...).
+
+## Status
+
+| Stage | Status | Notes |
+|---|---|---|
+| 0 Lab and tools | not started | lab moving to Linux laptop |
+| 1 Data path | not started | |
+| 2 Sensor + DTS | not started | |
+| 3a ISP plumbing | not started | |
+| 3b First frame | not started | |
+| 4 divinus | not started | |
+| 5 3A/tuning | not started | |
+| 6 Board/PTZ | not started | |
+
