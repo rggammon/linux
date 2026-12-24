@@ -12,7 +12,7 @@ black frames contain recurrent sensor hot pixels, not empty output.
 M2 is redefined as clear light/gain response; DT colour bars are not
 required and their unverified driver control is removed. The previous
 stop and its measurements below are historical evidence, superseded by
-this decision. M3/M4 qualification remains pending.
+this decision. The completed M3/M4 qualifications are recorded below.
 
 The owner confirmed a lit room, clear lens and visible red/blue objects.
 
@@ -113,7 +113,7 @@ exposure 821, VBLANK 28, fixed own gamma:
 The earlier two losses were caused by synchronous private frame saving
 while holding a capture buffer at frame 5, not a persistent cadence
 problem: saving only the final frame or no frame gives contiguous
-sequences. No speculative capture-chain change or PR #567 backport was
+sequences. No speculative capture-chain change or OpenIPC/linux#567 backport was
 needed. Recurrent pixels and the light response already establish real
 sensor content; the first recognizable picture is now owner-confirmed.
 
