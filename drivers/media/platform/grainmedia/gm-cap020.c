@@ -62,6 +62,7 @@
 #define CAP_IN_SIZE		0x050
 #define CAP_ACT_POS0		0x054
 #define CAP_ACT_SIZE0		0x058
+#define CAP_IN_POS		0x060
 #define CAP_ACT_POS1		0x064
 #define CAP_ACT_SIZE1		0x068
 #define CAP_SKIP1		0x204
@@ -472,6 +473,8 @@ static int cap_start_streaming(struct vb2_queue *q, unsigned int count)
 	writel(cap->isp_input ? 0x00080000 : 0x00080800,
 	       cap->base + CAP_POLARITY);
 	writel(in, cap->base + CAP_IN_SIZE);
+	if (cap->isp_input)
+		writel(0, cap->base + CAP_IN_POS);
 	writel(0, cap->base + CAP_RESET);
 	writel(0x100, cap->base + CAP_DMA_FORMAT);
 	writel(0, cap->base + CAP_ACT_POS0);

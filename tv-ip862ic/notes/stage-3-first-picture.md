@@ -147,3 +147,31 @@ before DT, the latest documented point (`+0x3f8[29:24]`), using only
 enable and pattern-type bits from 20.4.2.130, PDF pp662-663. Optional
 processing and ISP DMA stay disabled. M2 hardware and reference-OV7725
 QEMU acceptance are pending; no picture or chroma-order claim is made.
+
+### Initial M2 measurement: DMA completes, bars FAIL
+
+New QEMU `b50d2a638d01` with the reference DTB/OV7725 and this media
+graph passed two 30-frame runs: 640x480, 614,400 bytes, zero sequence
+gaps, 30.072 and 29.959 fps. This validates the reference route, not
+real ISP image registers or source selection.
+
+Private `~/camlogs/bbt-20261223-172618/`, kernel
+`7.3.9-g3c6f459c00f7`, completed 30 buffers at 1280x720/stride 2560.
+The saved frame is exactly 1,843,200 bytes, but every sampled pixel is
+neutral black (`80 00 80 00`), not bars. Thus **M2 has not passed**.
+The capture sample had two sequence gaps and 28.076 fps; it is not a
+300-frame/no-error result. No room picture was requested or captured
+intentionally. The frame/PNG stay only in the laptop's private camlogs.
+
+Measured stock-baseline settings: PMU `+0x28=0x00841000`, pad mux 1;
+CAP `+0x3c=0x8180`, `+0x44=0x00080000`,
+`+0x50/+0x58/+0x68=0x02d00500`; ISP function `0x80000000`,
+sizes match M1, late pattern `+0x3f8=0x21000000`.
+Capture `+0x60=0x00050038` was still its documented reset offset
+(56,5), unlike the real stock dump's zero. The ISP route now writes
+zero explicitly; the direct OV7725 route retains its original offset.
+
+CMA remains 24 MiB: total 24,576 KiB, free 24,316 KiB before the run
+and after queue/module cleanup. No CMA increase was made. Stock recovery
+and the BBT transport cycle passed (282.5 s), independently of the
+failed bar-content acceptance.
