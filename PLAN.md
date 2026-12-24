@@ -174,23 +174,10 @@ Flash layout today: OpenIPC nsboot + our U-Boot (rggammon/u-boot
 
 ## Hardware facts
 
-| Item | Value |
-|---|---|
-| SoC | GM8126 (FA626TE, reports as GM8128 in places), 128 MiB DDR |
-| Flash | 16 MiB MX25L12845E NOR |
-| Sensor | OV9710, I2C bus 0, 7-bit `0x30`, ID `0x97 0x11`, raw Bayer 10-bit parallel, 1280x800; independent 24 MHz sensor-board oscillator, not SoC CMOS output (Stage 2 hardware test) |
-| PTZ MCU | I2C bus 0, 7-bit `0x13` (stock code uses 8-bit `0x26`); reg `0x00`; LEDs reg `0x3B` bits 0/2 |
-| ISP210 | `0x92300000` (datasheet Ch. 20) |
-| Capture | `0x90B00000` (cap0), `0x90C00000` (cap1) |
-| Scaler | `0x92400000` |
-| H.264 (MCP200) | `0x94000000` |
-| BME | `0x92D00000` (don't read raw) |
-| GPIO0 | `0x99400000`; IR-cut: pin 20 direction, pin 6 drive enable (pulse ~2 s); LED pin 22 (active-low); buttons 27 reset / 28 WPS / 29 DI (active-low); **pin 19 = reset, keep high** |
-| PMU | `0x99000000`; stock GPIO mux mask `0x3FE3F` <- `0x15000`; board DTS uses `0x3FE00` and preserves GPIO19/IR-cut muxes. Stock's "cmos clk out 24545454 Hz" programs an unused SoC output, not sensor XCLK. |
-| WDT | IRQ 16, rising edge (merged, OpenIPC/linux#837) |
-| Light sensor | SAR ADC |
-
-Full wiring notes: `tv-ip862ic/notes/tv-ip862ic-board-wiring.md`.
+Current board facts, verification status, evidence, PR targets and corrections
+have one home: [the board-facts ledger](tv-ip862ic/notes/tv-ip862ic-board-wiring.md).
+Its resource map preserves the former table here. Stage reports are dated
+evidence and fact-change indexes, not independent current-fact inventories.
 
 Baseline on this branch (2026-12-22): OpenIPC kernel net-boots; OV9710 answers
 at `0x30` (so its clock already runs after U-Boot); `gm-mcp200` gives
@@ -414,6 +401,12 @@ QEMU flow tests do not replace hardware routing/frame/DMA acceptance.
 
 ## Cross-cutting
 
+- **Board facts have one home:**
+  [`tv-ip862ic/notes/tv-ip862ic-board-wiring.md`](tv-ip862ic/notes/tv-ip862ic-board-wiring.md).
+  Every new board fact goes there in the **same commit as the work that found
+  it**, with **status, evidence and target PR**. Correct the current entry
+  and log the old/new conclusion under **Corrections**, never silently
+  overwrite it. **Every stage report lists the board facts it added or changed.**
 - **Board wiring PRs.** Two places:
   - OpenIPC/linux: the board DTS (Stage 2), the per-SoC drivers.
   - OpenIPC/builder: a device profile

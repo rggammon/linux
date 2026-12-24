@@ -10,6 +10,13 @@ pages** of GM8126 rev 0.4, not the printed page number.
 CAP or PMU. Use the private split datasheet's `registers.tsv` and chapter
 20, not the old monolithic text. Table 20-2 spans pp592-597.
 
+## Board facts added or changed
+
+This companion adds no separate wiring claims. Its observed stock geometry/
+Bayer metadata and initialization evidence share the Stage 1 entries in the
+[board-facts ledger](tv-ip862ic-board-wiring.md); the former clock-source
+inference and its Stage 2 correction are logged there.
+
 ## 1. First-frame blocks and fixed values
 
 | Purpose | Offset(s) and interpretation | Initial experiment | Evidence |

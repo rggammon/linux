@@ -3,6 +3,15 @@
 Implemented on blobfish/geoduck-tools on 2026-12-23. RAM boots only; no
 `saveenv`, flash writes, GPIO changes or PTZ commands.
 
+## Board facts added or changed
+
+Retrospective index into the authoritative
+[board-facts ledger](tv-ip862ic-board-wiring.md):
+sensor address/ID reachability; Ethernet/TFTP operation; MCP200 probe and
+`/dev/video0`; SD recovery checks. These do not establish encoding or live
+audio operation. Sensor reachability alone did not identify its clock source;
+that conclusion was corrected by the later Stage 2 discriminator.
+
 ## Command
 
 From the laptop clone:

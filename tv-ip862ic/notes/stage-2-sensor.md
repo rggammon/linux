@@ -20,7 +20,7 @@ actuation, BME accesses or image capture were issued by this work.
   The fixed oscillator itself stays on.
 - Ethernet/TFTP/ping and MCP200 `/dev/video0` still work.
 - GPIO22 blinks the **rear WPS indicator**, confirmed by the owner; its
-  Linux LED name is `tv-ip862ic:status`. GPIO27 Reset generated
+  Linux LED name is now `tv-ip862ic:wps`. GPIO27 Reset generated
   KEY_RESTART (`408`) press and release events.
 - WPS is SW1, the tall switch on PT2022D; Reset is SW2. The owner reported
   the WPS switch physically unusable and deferred disassembly/testing.
@@ -29,6 +29,24 @@ actuation, BME accesses or image capture were issued by this work.
 - The owner accepted fixed-day-mode completion with the unused night-only
   `0x7e` function unconfirmed, and accepted documenting unchanged baseline
   W=1 warnings instead of fixing unrelated code.
+
+## Board facts added or changed
+
+The authoritative entries and correction log are in the
+[board-facts ledger](tv-ip862ic-board-wiring.md). Stage 2 added or changed:
+
+- **WPS LED:** GPIO22-only blink and owner identification; corrected node,
+  function, LED label and GPIO line name from `status` to `wps`.
+- **Sensor clock:** completed the gated-SoC-output ID/write/restore test,
+  replacing the SoC-clock inference with independent X1/24 MHz evidence.
+- **Buttons:** Reset press/release verified; WPS initial asserted state is
+  not a physical press, and the reported mechanical problem is unconfirmed.
+- **Mux/safety:** masked GPIO setup preserves reserved GPIO19 and both
+  IR-cut muxes; GPIO19 remained input-high and IR-cut was not driven.
+- **Peripheral status:** Ethernet and MCP200 probe verified; SD mount/unmount
+  verified; audio routing audited, but encoding/live audio remain untested.
+- **Board inventory:** FCC board/switch/motor facts and full PMU ID
+  clarified as observed evidence, not camera-tested part markings.
 
 ## Clock-source correction
 
@@ -203,7 +221,9 @@ Private evidence is under `~/camlogs/`, not in Git:
 - `bbt-20261223-151700`: corrected 24 MHz format/mode/controls/standby/error/
   rebind/Ethernet/MCP200 PASS, **234.4 s**; stock serial/ping/HTTP restored.
 
-Functional revision is `c892416d1a8a`; subsequent changes are documentation.
+Sensor functional revision is `c892416d1a8a`. The later board-facts
+consolidation renames the GPIO22 LED ABI to WPS without changing its pin or
+polarity; the correction is logged in the ledger.
 Earlier harness failures/timeouts are not reported as passing BBT cycles.
 
 ## Build and validation

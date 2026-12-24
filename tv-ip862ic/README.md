@@ -22,7 +22,8 @@ Key notes:
 
 - [`notes/stage-2-sensor.md`](notes/stage-2-sensor.md): independent 24 MHz clock,
   sensor/board validation, GPIO safety, stock differences and Stage 3 handoff.
-- [`notes/tv-ip862ic-board-wiring.md`](notes/tv-ip862ic-board-wiring.md): GPIO/I2C map.
+- [`notes/tv-ip862ic-board-wiring.md`](notes/tv-ip862ic-board-wiring.md): authoritative
+  board facts, evidence/status, PR targets, readiness checklist and corrections.
 - [`notes/openipc-uboot-coexist/README.md`](notes/openipc-uboot-coexist/README.md): the
   installed OpenIPC nsboot + U-Boot, current flash layout, the stock boot-loop fix.
 - [`notes/isp210-2026-12-18/`](notes/isp210-2026-12-18/) and

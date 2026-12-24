@@ -46,9 +46,9 @@
 	leds {
 		compatible = "gpio-leds";
 
-		led-status {
-			function = LED_FUNCTION_STATUS;
-			label = "tv-ip862ic:status";
+		led-wps {
+			function = LED_FUNCTION_WPS;
+			label = "tv-ip862ic:wps";
 			gpios = <&gpio0 22 GPIO_ACTIVE_LOW>;
 			default-state = "keep";
 		};
@@ -115,7 +115,7 @@
 	gpio-line-names =
 		"", "", "", "", "", "", "ir-cut-enable", "",
 		"", "", "", "", "", "", "", "",
-		"", "", "", "", "ir-cut-direction", "", "status-led", "",
+		"", "", "", "", "ir-cut-direction", "", "wps-led", "",
 		"", "", "", "reset-button", "wps-button", "digital-input", "", "";
 };
 

@@ -1,34 +1,171 @@
-# TV-IP862IC board wiring (for a future OpenIPC/builder profile)
+# TRENDnet TV-IP862IC: board facts
 
-From disassembling the stock `/sbin/watchDog` and its libraries (`libpib` `PIB::setupHWBoard()`, `libmcu`)
-on 2026-12-22, plus silicon tests. GPIO numbers are GPIO0 (`0x99400000`) pins.
+The single home for current board facts. This ledger feeds the board device-tree
+PR (OpenIPC/linux) and device-profile PR (OpenIPC/builder). The filename is kept
+for existing links. Stage reports contain dated experiments and list the ledger
+entries they added or changed; they are not competing current-fact inventories.
 
-| Function | Wiring |
-| -------- | ------ |
-| IR-cut | pin **20** = direction/mode, pin **6** = drive enable: set 20, wait 100 ms, set 6, clear 6 about 2 s later (pulsed, latching) |
-| GPIO status LED (rear WPS indicator) | pin **22**, active-low; indicator confirmed during Stage 2 |
-| Reset button (SW2) | pin **27**, active-low; on PT2022D, press/release verified (stock: held about 6 s, factory reset) |
-| WPS button (SW1) | pin **28**, active-low; tall switch on PT2022D, physical test deferred |
-| Digital input | pin **29**, active-low |
-| Pin-mux | PMU `0x60` mask `0x0003FE3F` ← `0x00015000` (I2S FS/RXD/TXD → GPIO 19/20/22; JTAG TCK/TMS/TDO → GPIO 27/28/29); PMU `0x50` bits 11:10 cleared (UART1_SIN → GPIO 6) |
-| Light sensor | SAR ADC (`ftsar_adc010`, stock `/dev/ftsar_adc010_0_dry`), polled every 0.5 s |
-| Pan/tilt MCU | I2C bus 0, 7-bit address **`0x13`** (the stock library's `0x26` is the 8-bit form; also LEDs via its register `0x3B`, bits 0 and 2) |
-| **Caution: pin 19** | Active-low reset of a peripheral (probably the flash). Never drive it low; leave it an input (pulled high) or output-high. As an output with data 0 it hard-hangs the board. |
-| Sensor clock | Independent 24 MHz oscillator X1 on PT2022S, not the SoC CMOS output; Stage 2 gated-clock ID/write/restore test passed |
+Add each new fact in the same commit as the work that found it, with status,
+evidence and target PR. Correct the current entry and append to **Corrections**;
+do not silently replace earlier conclusions.
 
-Other: Wi-Fi RT5370 on USB (`148f:5370`); sensor OV9710 at I2C 7-bit `0x30` (8-bit `0x60`; answers
-under OpenIPC's 7.3 kernel with no driver loaded, so its input clock already runs); pan is mechanically strained on
-this unit (see [openipc-uboot-coexist/README.md](openipc-uboot-coexist/README.md)).
+**Status:** `verified` = tested on the camera; `observed` = read from a dump,
+log, document or photo; `inferred` = reasoned rather than directly tested;
+`unknown`. Qualifiers distinguish tested operation from observed part markings.
+**PR:** `dts` = OpenIPC/linux board DTS; `builder` = OpenIPC/builder profile;
+`-` = background only, not a claim that a PR exists or may be opened.
 
-FCC source: [EUT PHOTOS - FCC, internal-photos exhibit 2117917](https://fccid.io/XU8TVIP662-862/Internal-Photos/Internal-Photos-pdf-2117917),
-FCC ID XU8TVIP662-862, report 130925E07. PDF p4 (printed p6) shows X1 behind
-the sensor; PDF p7 (printed p9) shows PT2022D/SW1/SW2. PDF p2 (printed p4)
-shows PT2022W: the PTZ controller drives both motors through a ULN2803A,
-and has pan and tilt limit connectors. No photos are committed.
+GPIO numbers are GPIO0 (`0x99400000`) pins unless stated.
 
-Stage 2: GPIO22 blinking identifies the rear WPS indicator, not the other
-MCU-controlled LEDs. Reset press/release works. GPIO28 currently reads
-asserted; the owner reported its switch unusable and deferred disassembly.
-The board DTS uses PMU `+0x60` mask `0x0003fe00`, not the complete stock
-mask above: GPIO19 and both IR-cut muxes/directions are left alone.
-See [Stage 2](stage-2-sensor.md) for measurements and unresolved details.
+## Evidence
+
+- [Stage 0](stage-0-build-boot-test.md): original RAM-boot/network/ID/MCP200 baseline.
+- [Stage 1 architecture](stage-1-architecture.md) and
+  [register map](stage-1-isp-register-map.md): stock image-path evidence.
+- [Stage 2](stage-2-sensor.md): sensor, clock, GPIO and board-DTB experiments.
+  Private `~/camlogs/bbt-20261223-140109/` records the GPIO22/Reset test;
+  `145204` the unbound clock-source discriminator; `151700` the 24 MHz mode;
+  `153159` the final board-DTB smoke and stock recovery. These suffixes share
+  the `bbt-20261223-` prefix. Raw logs are not committed.
+- [FCC internal photos, exhibit 2117917](https://fccid.io/XU8TVIP662-862/Internal-Photos/Internal-Photos-pdf-2117917),
+  **EUT PHOTOS - FCC**, FCC ID **XU8TVIP662-862**, report **130925E07**.
+  Page numbers below are PDF pages (printed page = PDF page + 2).
+  The reference is `/mnt/ryan/trendnet-camera/docs/fcc.pdf` on geoduck-tools.
+  Do not commit the PDF or photos.
+
+## Chips and boards
+
+| Item | Fact | Status | Evidence | PR |
+| --- | --- | --- | --- | --- |
+| SoC | GM8126 family, FA626TE core. Full PMU `+0x00` reads `0x81262210`; family ID `0x812622` is named GM8128 by ipctool. FCC sample marked GM8126SF-QC | observed | OpenIPC boot; [stock PMU](ramboot-2026-12-20/pmu-sdc-stock.txt); FCC p8 | dts |
+| RAM | 128 MiB DDR2; FCC sample has Nanya NT5TU64M16GG-AC | verified size; observed sample part | OpenIPC memory map/boot; FCC p8 | dts |
+| Reserved memory | Last 36 KiB: ramoops at `0x07ff7000`, size `0x8000`; boot counter at `0x07fff000`, size `0x1000` | observed bootloader contract; verified kernel reservation | OpenIPC U-Boot; reference/board DTS; Stage 2 boot | dts |
+| Flash | 16 MiB Macronix SPI NOR, inventory MX25L12845E; chip select GPIO14. FCC sample has an 8-pin SOIC on PT2022M | verified boot/size/CS; observed part/package | OpenIPC/stock boots and reference inventory; FCC p8 | dts |
+| Sensor | OV9710 at i2c0 `0x30`, ID `0x97 0x11`. Stock uses 1280x800 10-bit BG Bayer; subdev reports SBGGR10_1X10 | verified ID/API; observed stock format | Stage 0/2; [stock ISP dumps](isp210-2026-12-18/) | dts |
+| Ethernet | FTMAC110, internal PHY; ping and TFTP work with board DTB | verified | Stage 2 `151700`/`153159` | dts |
+| H.264 | MCP200 probes and creates `/dev/video0` with board DTB; encoding not yet tested in Stage 2 | verified probe; unknown encoding result | Stage 2 `151700`/`153159` | dts |
+| SD | Card/partition enumerate and mount; BBT checks the boot flag and unmounts before reboot. No Stage 2 write/integrity/throughput claim | verified enumeration/mount/unmount | Stage 2 `153159`; `bbt.py` recovery checks | dts |
+| Wi-Fi | RT5370 USB (`148f:5370`) on base board; works on stock, not tested under OpenIPC | verified on stock only | Stock scan; FCC p2 | builder |
+| PT2022M | Main board: SoC, RAM, flash, console header JP1 labelled V/T/R/G. Console TX/RX/GND are in use; no power lead | observed board/labels; verified console | FCC p8; Stage 0/2 | - |
+| PT2022D | Daughterboard: microSD, WPS/Reset switches, LED between them, microphone | observed | FCC p7 | - |
+| PT2022S | Sensor board: OV9710, X1, IR LEDs, IR-cut connector and black tube, possibly the light sensor | observed components; inferred tube identity | FCC p4-5 | - |
+| PT2022W | Base board: Ethernet, power, audio jack, Wi-Fi, PTZ controller and motor driver | observed | FCC p2 | - |
+
+## Wiring
+
+| Function | Wiring / current conclusion | Status | Evidence | PR |
+| --- | --- | --- | --- | --- |
+| Reset button | GPIO27, active low; SW2, flat/recessed. KEY_RESTART (`408`) press and release observed | verified physical press/release | Stage 2 `140109`; FCC p7 | dts |
+| WPS button | GPIO28, active low; SW1, tall plunger. Input reads held low and reports KEY_WPS_BUTTON (`529`) asserted; no physical press/release was verified. Owner reports an unusable switch and deferred disassembly; mechanical cause is not confirmed | verified asserted input; unknown physical operation/cause | Stage 2 `140109`; owner report; FCC p7 | dts |
+| WPS LED | GPIO22, active low, rear WPS indicator. Linux names: `led-wps`, `LED_FUNCTION_WPS`, `tv-ip862ic:wps`, GPIO line `wps-led` | verified identification/polarity; DTS names corrected | GPIO22-only blink and owner identification described below; Stage 2 | dts |
+| Digital input | GPIO29, active low; line name only, no contact test performed | inferred wiring/polarity | Stock firmware; Stage 2 DTS | dts |
+| IR-cut | GPIO20 direction, GPIO6 drive enable. Stock sequence sets 20, waits 100 ms, pulses 6 for about 2 s. **GPIO6 must never remain asserted.** Neither is driven by the kernel | verified stock function; observed sequence; OpenIPC actuation untested | Stock firmware and stock IR-cut test; Stage 2 non-actuation/readback | builder |
+| **GPIO19** | Active-low peripheral control, target unknown (reset/HOLD not established). **Driving low hard-hangs the board.** Reserve it and preserve its mux; it remained input-high | verified hang and Stage 2 input-high; unknown target | [Boot-loop debugging](openipc-uboot-coexist/README.md); Stage 2 | dts (reserved) |
+| Pin mux | Board DTS writes PMU `+0x60` value `0x00015000` with **mask `0x0003fe00`**, configuring GPIO22/27/28/29 only. Preserve GPIO19 `[2:0]`, GPIO20 `[5:3]`, and GPIO6 at PMU `+0x50[11:10]`. Do not copy the wider stock `0x0003fe3f` mask or a whole-word write | verified fields/readback; LED/Reset operation verified, WPS physical operation unverified | GM8126 PMU fields; Stage 2; board DTS | dts |
+| Sensor clock | Independent sensor-board X1, modelled as 24 MHz; **not** SoC CMOS output. Independence tested; frequency corroborated by PLL/frame timing, not directly scoped | verified independence; inferred/corroborated frequency | Clock-off test below; FCC p4; GPL OV9712 reference; owner stock frame counts | dts |
+| Sensor reset / power-down | No wiring identified; stock initialization uses software reset. No reset/PWDN GPIO is invented | unknown wiring; observed software reset | Stock run trace; Stage 2; FCC photos | dts (left out) |
+| SD card detect | Sense differs between GM8126 boards; this DTS polls with `broken-cd` instead of assuming polarity | observed differences; verified polling/enumeration here | OpenIPC/ipctool#321; Stage 2 | dts |
+| Light sensor | SAR ADC (`ftsar_adc010` on stock), sampled about every 0.5 s; channel, scale, direction and thresholds not established | observed stock interface; unknown calibration | Stock firmware | builder |
+| IR LEDs | On sensor board; switching method unknown | observed location; unknown control | FCC p4-5 | builder |
+| PTZ controller | i2c0 `0x13` on PT2022W; stock command register `0x00`; both steppers driven through ULN2803A; pan and tilt limit connectors. No kernel node/binding or motor test added | observed address/stock interface and board components | I2C scan/stock firmware; FCC p2 | builder, later |
+| Base LEDs | Two LEDs beside PTZ controller; association with its register `0x3b` bits 0/2 remains inferred, not confused with GPIO22 | observed LEDs; inferred register assignment | Stock firmware; FCC p2 | builder, later |
+| Audio | Internal SoC ADDA300 route, microphone on PT2022D, jack on base. Stock PMU `+0x6c[26]=0`, `+0x9c[23:22]=3`, `+0x98[18]=1` support internal/single-ended DTS defaults. OpenIPC record/playback not tested | verified stock microphone; observed routing audit; unknown OpenIPC live result | Stock check; [stock PMU](ramboot-2026-12-20/pmu-sdc-stock.txt); FCC p1-2, p7-8 | dts |
+
+### GPIO22 identification
+
+During the `140109` RAM boot, the private test toggled **only GPIO22** through
+gpio-leds at about one-second intervals. Logical brightness 1 cleared GPIO
+DATA_OUT bit 22, and brightness 0 set it, confirming active-low polarity.
+The owner watched the camera and identified the blinking **rear WPS indicator**.
+No PTZ-controller/I2C LED command was issued. The old Linux `status` names did
+not identify the physical lamp; all four DTS naming fields now say WPS.
+
+### Oscillator discriminator
+
+In the unbound `145204` RAM test, PMU `+0x3c` changed
+`0xfbff00de -> 0xffff00de` (bit 26 set) and `+0x6c` changed
+`0x0076c417 -> 0x0074c417` (bit 17 clear). Both were read back.
+Eight ID reads one second apart returned `0x97 0x11`; gain `0x00` was
+changed `00 -> 01`, read as `01`, then restored/read as `00`.
+The original clock bits and a post-restore ID were checked; stock recovered.
+PMU `+0x58[1:0]` was already zero: the SoC output pad was not selected.
+
+X1 is visible behind the sensor. The stock PLL ratio is 7/4: 24 MHz gives
+42 MHz and 30.0146 fps at HTS 1690 / VTS 828, agreeing with the owner's
+298-301 frames per `sleep 10`. SoC 540 MHz / 22 would give 30.6967 fps.
+The full experiment, source cross-check and private-log references remain
+dated evidence in [Stage 2](stage-2-sensor.md#clock-source-correction).
+
+## SoC resources and stock image path
+
+These are background addresses/observations, not permission for raw probing.
+
+| Item | Fact | Status | Evidence | PR |
+| --- | --- | --- | --- | --- |
+| ISP210 | `0x92300000` | observed | GM8126 datasheet Ch. 20; Stage 1 | - |
+| Capture | cap0 `0x90b00000`, cap1 `0x90c00000` | observed | Datasheet Ch. 19; stock dumps | dts (inherited cap0) |
+| Scaler | `0x92400000` | observed | Datasheet Ch. 22; Stage 1 | - |
+| MCP200 | `0x94000000` | observed address; verified probe | SoC DTS; Stage 2 | dts |
+| BME | `0x92d00000`; **do not read raw** | observed address; unsafe to probe | Datasheet/Stage 1; PLAN safety rule | - |
+| GPIO0 / PMU | `0x99400000` / `0x99000000` | verified readback | Stage 2 | dts (inherited controllers) |
+| Watchdog | IRQ16, rising-edge description | observed | SoC DTS; OpenIPC/linux#837 | dts (inherited) |
+| Stock image path | 1280x800 BG raw into ISP, centered (0,40) 1280x720 crop. cap0 source 2 and disabled cap1 strongly support ISP -> cap0; hardware selector/frame test still needed | observed geometry/registers; inferred link | Stage 1 architecture/register map; stock dumps | - (Stage 3 handoff) |
+| Night-only byte | Sensor `0x7e` is `0x0b` in stock night, zero in day/Stage 2; unused by driver, function unconfirmed | observed values; unknown meaning | Stage 2 full readback; owner accepted fixed-day-mode completion | - |
+
+## Needed before the PRs
+
+**Board DTS (linux):**
+- [x] Sensor clock source resolved; independent 24 MHz described, SoC output dropped.
+- [x] GPIO22 named WPS in function, label, node and GPIO line name.
+- [x] Reason given for each reference-board node dropped or changed (below).
+- [ ] Complete peripheral qualification with the board DTB:
+  - [x] SD enumeration, mount/boot-flag check and unmount; no write/integrity claim.
+  - [x] Ethernet ping and TFTP.
+  - [x] H.264/MCP200 probe and `/dev/video0`.
+  - [ ] H.264 encode operation, not established by merely creating the node.
+  - [x] Audio internal-route/single-ended settings audited against stock.
+  - [ ] OpenIPC live audio record/playback.
+
+**Builder profile:**
+- [ ] IR LED control.
+- [ ] Light sensor channel, direction and day/night thresholds.
+- [ ] IR-cut pulse tested under OpenIPC.
+- [ ] Wi-Fi with RT5370 tested under OpenIPC.
+- [ ] Production flash layout (this unit has a dual-boot layout others will not).
+
+### Reference-board DTS changes
+
+- Board model/compatible and sound-card name identify TV-IP862IC.
+- Absent OV7725 at `0x21` is replaced by OV9710 at `0x30`; unknown reset/PWDN
+  GPIOs are omitted instead of copying the reference reset GPIO.
+- The fixed 24 MHz clock now represents evidenced X1. No SoC CMOS clock or
+  output pad is claimed.
+- Cap0 remains disabled until ISP support; its direct-YUV pin state is removed
+  to avoid overwriting the separate Bayer input state.
+- WPS LED, Reset/WPS keys, signal line names, safe GPIO mux and GPIO19
+  reservation describe this board, with no IR-cut actuator or PTZ node.
+- UART, Ethernet, SPI NOR, SD polling, H.264, internal audio, 128 MiB memory and
+  the last 36 KiB ramoops/boot-counter reservation are retained.
+
+## Next time the case is open
+
+- WPS: inspect whether the case holds SW1's plunger down; GPIO28 input should
+  read 1 when released. Mechanical cause remains unconfirmed.
+- Console leads: check the joints.
+- Sensor-board close-ups: X1 marking, reset/PWDN wiring, IR LED switching.
+- Continuity from GPIO19 and flash HOLD#/RESET#; do not test by driving low.
+- Pan strain: inspect cable routing through the pan axis; no PTZ move is authorized.
+
+## Corrections
+
+| Date | Was | Now | Evidence / target PR |
+| --- | --- | --- | --- | --- |
+| 2026-12-22 | PTZ address `0x26` | 7-bit `0x13`; `0x26` is the 8-bit form | Stock interface / builder later |
+| 2026-12-23 | GPIO22 called a status LED | Rear WPS indicator, identified by GPIO22-only blink and owner observation | Stage 2 `140109` / dts |
+| 2026-12-23 | DTS `led-status`, `LED_FUNCTION_STATUS`, `tv-ip862ic:status`, `status-led` | `led-wps`, `LED_FUNCTION_WPS`, `tv-ip862ic:wps`, `wps-led` | This consolidation / dts |
+| 2026-12-23 | Sensor source open, or assumed SoC CMOS 24.545 MHz | Independent source verified with CMOS gated; 24 MHz corroborated by X1/timing | Stage 2 `145204` / dts |
+| 2026-12-23 | WPS press seen, release missing; described as jammed | Only initial held-low/asserted input seen; physical press/release and mechanical cause not verified | Stage 2 `140109`, owner deferral / dts |
+| 2026-12-23 | Whole PMU `+0x60=0x15000` described as board mux setup | Mask `0x3fe00`, value `0x15000`; preserve GPIO19 and IR-cut muxes | Datasheet + Stage 2 readback / dts |
+| 2026-12-23 | GPIO19 called a reset, probably of the flash | Low-induced hang verified; target and reset-versus-HOLD function unconfirmed. Keep reserved/input-high; do not identify the target by driving it | Boot-loop evidence and Stage 2 / dts |
+| 2026-12-23 | PMU chip-ID abbreviation `0x812622` | Full observed register `0x81262210`; `0x812622` is the family field | Stock PMU / dts |
+| 2026-12-23 | Mixed photo/boot/API facts labelled verified without scope; peripheral checklist combined | Separate tested operations from observed part labels/API metadata and untested encoding/audio. GPIO29 polarity remains inferred; light/IR controls remain unknown | Stage 0/1/2 evidence / dts and builder |

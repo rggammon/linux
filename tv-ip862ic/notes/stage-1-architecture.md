@@ -4,6 +4,15 @@ Research on geoduck-tools, 2026-12-23. No kernel/QEMU driver changes and no
 camera access in this stage. Companion:
 [register map and ordered initialization](stage-1-isp-register-map.md).
 
+## Board facts added or changed
+
+Retrospective index into the authoritative
+[board-facts ledger](tv-ip862ic-board-wiring.md): observed stock sensor/ISP
+geometry and Bayer metadata, inferred ISP -> cap0 link, and unidentified
+sensor reset/PWDN wiring. The former SoC-XCLK inference was corrected in
+Stage 2 and is logged in the ledger. Resource addresses are indexed there;
+the detailed research below remains dated evidence, not a second fact ledger.
+
 ## Evidence notation and references
 
 Every factual finding or proposed implementation below carries one of:
