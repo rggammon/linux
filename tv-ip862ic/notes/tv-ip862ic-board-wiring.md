@@ -142,7 +142,8 @@ These are background addresses/observations, not permission for raw probing.
   GPIOs are omitted instead of copying the reference reset GPIO.
 - The fixed 24 MHz clock now represents evidenced X1. No SoC CMOS clock or
   output pad is claimed.
-- Cap0 remains disabled until ISP support; its direct-YUV pin state is removed
+- Cap0 remained disabled through M1; Stage 3 enables its ISP source link
+  with a per-start live-input clock guard. Its direct-YUV pin state is removed
   to avoid overwriting the separate Bayer input state.
 - WPS LED, Reset/WPS keys, signal line names, safe GPIO mux and GPIO19
   reservation describe this board, with no IR-cut actuator or PTZ node.

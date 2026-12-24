@@ -101,7 +101,13 @@
 &cap0 {
 	/delete-property/ pinctrl-names;
 	/delete-property/ pinctrl-0;
-	status = "disabled";
+	status = "okay";
+
+	port {
+		cap0_in: endpoint {
+			remote-endpoint = <&isp_out>;
+		};
+	};
 };
 
 &ethernet {
@@ -175,6 +181,7 @@
 			reg = <1>;
 
 			isp_out: endpoint {
+				remote-endpoint = <&cap0_in>;
 			};
 		};
 	};
