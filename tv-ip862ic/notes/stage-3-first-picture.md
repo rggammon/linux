@@ -38,3 +38,16 @@ before device access and save console output on the laptop as it arrives.
 No BME reads, GPIO19 drive, IR-cut changes, flash writes or `saveenv`.
 Real frames/video stay in `~/camlogs/` and are never committed/uploaded.
 Owner confirmation of lighting/view is required before M3.
+
+The BBT watchdog option uses the RAM rootfs's existing BusyBox 1.36.1
+`watchdog -F -T 25 -t 2 /dev/watchdog`. Its options were checked under
+user-mode QEMU before hardware use. BBT first checks/unmounts SD,
+verifies the feeder is alive without diagnostics, and then permits the
+test. Expiry proof skips both module installation and the test script:
+SIGSTOP pauses the known feeder PID with its watchdog FD still open.
+BBT observes the reset/autoboot without commands, then requires stock's
+serial shell, ping and HTTP 200. This is not a software-reboot proof.
+Normal watchdog-protected runs also recover by expiry, leaving unsaved
+camera files disposable; serial output is flushed to the laptop.
+
+Hardware proof and targeted host-test results are pending.

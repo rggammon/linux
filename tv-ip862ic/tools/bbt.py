@@ -82,6 +82,7 @@ class Camera:
         self.logdir = logdir
         self.shell = Shell(args.port, logdir / "console.log", login=False)
         self.state = None
+        self.watchdog_pid = None
 
     def read(self, patterns, timeout):
         return self.shell._read(patterns, timeout)
@@ -178,7 +179,61 @@ class Camera:
         if not re.search(r"(?m)^" + re.escape(digest) + r"\s", out):
             raise RuntimeError(f"Camera SHA256 mismatch: {remote}")
 
+    def start_watchdog(self):
+        self.check_sd()
+        timeout = self.args.watchdog
+        out = self.shell.run(
+            f"busybox watchdog -F -T {timeout} -t 2 /dev/watchdog "
+            "</dev/null >/tmp/bbt-watchdog.log 2>&1 & "
+            "echo BBT_WATCHDOG_PID:$!")
+        match = re.search(r"(?m)^BBT_WATCHDOG_PID:([1-9][0-9]*)$", out)
+        if not match:
+            raise RuntimeError("Watchdog did not report its PID")
+        pid = int(match.group(1))
+        self.shell.run(
+            f"sleep 1; cat /tmp/bbt-watchdog.log; "
+            f"kill -0 {pid} && test ! -s /tmp/bbt-watchdog.log")
+        self.watchdog_pid = pid
+        print(f"Hardware watchdog armed: {timeout}s, PID {pid}", flush=True)
+
+    def wait_watchdog(self, *, force_vendor=False):
+        started = time.monotonic()
+        self.shell.s.baudrate = 115200
+        self.read([b"Hit Ctrl-C"], self.args.watchdog + 45)
+        if force_vendor:
+            self.catch_uboot(banner_seen=True)
+            self.shell.send("run boot_vendor")
+        else:
+            # Observe only: default autoboot must restore stock unattended.
+            time.sleep(3)
+        self.shell.s.baudrate = 38400
+        self.read([STOCK], 180)
+        self.state = "stock"
+        self.watchdog_pid = None
+        elapsed = time.monotonic() - started
+        print(f"Watchdog reset -> stock shell in {elapsed:.1f}s", flush=True)
+        return elapsed
+
+    def expire_watchdog(self):
+        if self.watchdog_pid is None:
+            raise RuntimeError("Watchdog is not armed")
+        self.shell.run(f"kill -STOP {self.watchdog_pid}", 5)
+        return self.wait_watchdog()
+
     def test(self, manifest, test_name, digest):
+        if self.args.watchdog_expire:
+            release = self.shell.run("uname -r").strip()
+            if release != manifest["release"]:
+                raise RuntimeError(f'Booted {release}, expected {manifest["release"]}')
+            output = self.shell.run("dmesg", 30)
+            (self.logdir / "dmesg.log").write_text(output + "\n")
+            self.start_watchdog()
+            elapsed = self.expire_watchdog()
+            (self.logdir / "watchdog.json").write_text(json.dumps({
+                "timeout": self.args.watchdog, "reset_to_stock_seconds": elapsed,
+                "test_script_run": False, "unattended": True,
+            }, indent=2) + "\n")
+            return
         try:
             release = self.shell.run("uname -r").strip()
             if release != manifest["release"]:
@@ -188,6 +243,8 @@ class Camera:
             self.shell.run("cd / && gunzip -c /tmp/bbt-modules.tgz | tar x", 60)
             self.shell.run(f"test -s /lib/modules/{shlex.quote(release)}/modules.dep", 60)
             self.fetch(test_name, "/tmp/bbt-test.sh", digest)
+            if self.args.watchdog is not None:
+                self.start_watchdog()
             print(self.shell.run("sh /tmp/bbt-test.sh", self.args.test_timeout), flush=True)
         finally:
             # Interrupt a timed-out test before trying to collect dmesg.
@@ -197,16 +254,35 @@ class Camera:
 
     def restore_stock(self):
         print("Returning to stock...", flush=True)
+        sd_error = None
+        if self.watchdog_pid is not None:
+            # A stalled test may already have consumed the reset banner.
+            out = self.probe(38400, 3)
+            if STOCK.search(out):
+                self.state = "stock"
+                self.watchdog_pid = None
+            else:
+                self.shell.s.baudrate = 115200
+                try:
+                    self.check_sd()
+                except (RuntimeError, TimeoutError) as error:
+                    sd_error = error
+                    print(f"SD check unavailable before watchdog recovery: {error}",
+                          flush=True)
+                try:
+                    self.shell.run(f"kill -STOP {self.watchdog_pid}", 5)
+                except (RuntimeError, TimeoutError) as error:
+                    print(f"Watchdog feeder stop unavailable: {error}", flush=True)
+                self.wait_watchdog(force_vendor=sd_error is not None)
         # Recover an interrupted transfer or test before identifying the shell.
         self.shell.s.write(b"\x03")
-        if self.state != "uboot":
+        if self.state not in ("uboot", "stock"):
             out = self.probe(115200, 5)
             if UBOOT.search(out):
                 self.state = "uboot"
             elif PROMPT.search(out) or LOGIN.search(out):
                 self.state = "openipc"
                 self.shell.login()
-        sd_error = None
         if self.state == "openipc":
             try:
                 self.check_sd()
@@ -254,6 +330,11 @@ def main():
     parser.add_argument("--no-build", action="store_true", help="reuse SHA256-checked current-HEAD artifacts")
     parser.add_argument("--test", type=Path, default=TOOLS / "bbt-smoke.sh")
     parser.add_argument("--test-timeout", type=int, default=120)
+    parser.add_argument("--watchdog", type=int, metavar="SECONDS",
+                        help="arm /dev/watchdog (20-30s) before the test; recover by expiry")
+    parser.add_argument("--watchdog-expire", action="store_true",
+                        help="prove unattended expiry to stock; do not run the test script "
+                             "or install/load modules (requires --watchdog)")
     parser.add_argument("--port", default=os.environ.get(
         "CAM_PORT", "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A9842D9U-if00-port0"))
     parser.add_argument("--build-host", default=os.environ.get("CAM_BUILD_HOST", "geoduck-tools-ryan"))
@@ -263,6 +344,10 @@ def main():
     parser.add_argument("--log-dir", type=Path, default=Path(os.path.expanduser(
         os.environ.get("CAM_LOGS", "~/camlogs"))))
     args = parser.parse_args()
+    if args.watchdog is not None and not 20 <= args.watchdog <= 30:
+        parser.error("--watchdog must be between 20 and 30 seconds")
+    if args.watchdog_expire and args.watchdog is None:
+        parser.error("--watchdog-expire requires --watchdog")
     ipaddress.IPv4Address(args.server_ip)
     ipaddress.IPv4Address(args.camera_ip)
     # Private raw serial logs may contain board identifiers; never commit them.

@@ -52,7 +52,8 @@ class RecoveryTests(unittest.TestCase):
 
     def test_test_failure_still_collects_dmesg(self):
         camera = bbt.Camera.__new__(bbt.Camera)
-        camera.args = type("Args", (), {"test_timeout": 5})()
+        camera.args = type("Args", (), {
+            "test_timeout": 5, "watchdog": None, "watchdog_expire": False})()
         camera.shell = unittest.mock.Mock()
         camera.shell.run.side_effect = ["7.3.9-gabc", "", "", RuntimeError("bad test"), "kernel log"]
         camera.fetch = unittest.mock.Mock()
@@ -70,6 +71,7 @@ class RecoveryTests(unittest.TestCase):
         camera.shell = unittest.mock.Mock()
         camera.check_sd = unittest.mock.Mock(side_effect=RuntimeError("SD flag present"))
         camera.state = "openipc"
+        camera.watchdog_pid = None
         camera.probe = unittest.mock.Mock(return_value=b"root@openipc-gm8126:~# ")
         camera.catch_uboot = unittest.mock.Mock()
         camera.read = unittest.mock.Mock()
@@ -84,6 +86,50 @@ class RecoveryTests(unittest.TestCase):
         camera.catch_uboot.assert_called_once()
         camera.shell.send.assert_any_call("run boot_vendor")
 
+    def test_watchdog_proof_does_not_run_test_or_install_modules(self):
+        camera = bbt.Camera.__new__(bbt.Camera)
+        camera.args = type("Args", (), {"watchdog": 25, "watchdog_expire": True})()
+        camera.shell = unittest.mock.Mock()
+        camera.shell.run.side_effect = ["7.3.9-gabc", "kernel log"]
+        camera.start_watchdog = unittest.mock.Mock()
+        camera.expire_watchdog = unittest.mock.Mock(return_value=40.0)
+        camera.fetch = unittest.mock.Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            camera.logdir = Path(directory)
+            camera.test({"release": "7.3.9-gabc"}, "must-not-run.sh", "abc")
+            result = bbt.json.loads((camera.logdir / "watchdog.json").read_text())
+        self.assertFalse(result["test_script_run"])
+        camera.fetch.assert_not_called()
+        camera.start_watchdog.assert_called_once()
+        camera.expire_watchdog.assert_called_once()
+        self.assertEqual(camera.shell.run.call_args_list, [
+            unittest.mock.call("uname -r"), unittest.mock.call("dmesg", 30)])
+
+    def test_expiry_stops_only_known_feeder_before_waiting(self):
+        camera = bbt.Camera.__new__(bbt.Camera)
+        camera.watchdog_pid = 123
+        camera.shell = unittest.mock.Mock()
+        camera.wait_watchdog = unittest.mock.Mock(return_value=40.0)
+        self.assertEqual(camera.expire_watchdog(), 40.0)
+        camera.shell.run.assert_called_once_with("kill -STOP 123", 5)
+        camera.wait_watchdog.assert_called_once()
+
+    def test_expiry_observes_autoboot_without_sending_commands(self):
+        camera = bbt.Camera.__new__(bbt.Camera)
+        camera.args = type("Args", (), {"watchdog": 25})()
+        camera.shell = unittest.mock.Mock()
+        camera.read = unittest.mock.Mock()
+        camera.catch_uboot = unittest.mock.Mock()
+        camera.watchdog_pid = 123
+        with patch("bbt.time.sleep"):
+            camera.wait_watchdog()
+        camera.read.assert_has_calls([
+            unittest.mock.call([b"Hit Ctrl-C"], 70),
+            unittest.mock.call([bbt.STOCK], 180)])
+        camera.shell.send.assert_not_called()
+        camera.catch_uboot.assert_not_called()
+        self.assertEqual(camera.state, "stock")
+        self.assertIsNone(camera.watchdog_pid)
 
 if __name__ == "__main__":
     unittest.main()

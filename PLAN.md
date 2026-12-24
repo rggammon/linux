@@ -90,6 +90,11 @@ Set up 2026-12-23 on blobfish:
     check error fails the cycle; recovery explicitly selects `boot_vendor`
     rather than deleting the flag. Silent/unrecognized console asks for a
     power-cycle (noninteractive runs fail with that instruction).
+  - Before ISP/capture tests use `--watchdog 25`. It arms the hardware
+    `/dev/watchdog` with a two-second feeder and recovers by expiry. First
+    prove recovery with `--watchdog 25 --watchdog-expire`: no test script
+    or modules are run/installed, and default autoboot must return to stock
+    without commands. Keep logs under `~/camlogs/`.
 - **serverip:** the camera's flashed U-Boot env has `serverip=192.168.50.70`
   (the old Windows lab host). Either give the lab host that address, or each
   session run `setenv serverip <lab-host-ip>` **without `saveenv`**.
@@ -152,6 +157,11 @@ Flash layout today: OpenIPC nsboot + our U-Boot (rggammon/u-boot
 
 ### Safety rules
 
+- Before every ISP/capture test, arm the hardware watchdog (20-30 s).
+  Prove expiry-to-stock once without ISP/capture access. Stream logs to
+  the laptop. Never access capture with clock source 0 until the ISP
+  frame-counter/size milestone passes in that boot with the sensor still
+  streaming; sensor I2C/XCLK alone is not evidence of CAP0_CLK.
 - Register addresses, values and sequences used in drivers must come from the
   datasheet, real-camera dumps, logged runs of the stock firmware (QEMU or
   camera), or open-source code with a compatible licence. Record the source
