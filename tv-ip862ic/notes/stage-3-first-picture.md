@@ -120,3 +120,30 @@ then returned to stock in 87.6 s, serial/ping/HTTP passed, and the complete
 BBT cycle passed in 276.0 s. Nine host regressions pass. W=1 builds,
 strict checkpatch and the new ISP binding/example checks are clean.
 Full DT validation retains inherited SoC diagnostics, none for the ISP.
+
+## M2 implementation and safety
+
+Capture now owns a media device, a sink entity and immutable links through
+the ISP to its sensor; the OV7725 route retains source 1, embedded sync,
+640x480 negotiation and its 638-pixel active-window workaround.
+The ISP route negotiates 1280x720, uses source 2 (`+0x3c=0x8180`)
+both at setup and in frame lists, and stock `+0x44=0x00080000`.
+These values come from the real capture dump and Ch. 19 19.4.8/10,
+not assumptions about Bayer sync on the internal link.
+
+Probe selects/read-checks the safe internal capture clock before its first
+MMIO access. ISP capture lists/geometry are armed with reception disabled
+on that internal clock, then upstream starts. ISP stream-on checks a fresh
+one-second counter interval (28-32 fps allows one-frame sampling
+granularity) and both measured size words before returning success.
+Only then may capture select source-clock 0 and enable reception.
+Stop/error paths mask/synchronize capture IRQs, stop DMA, and restore/read
+check internal clock 2 before stopping upstream. If PMU restoration fails,
+the error is explicit and upstream is retained rather than removing its
+clock. Initial probe-clock restoration is deferred until after IRQ release.
+
+The standard ISP test-pattern control inserts vertical/horizontal bars
+before DT, the latest documented point (`+0x3f8[29:24]`), using only
+enable and pattern-type bits from 20.4.2.130, PDF pp662-663. Optional
+processing and ISP DMA stay disabled. M2 hardware and reference-OV7725
+QEMU acceptance are pending; no picture or chroma-order claim is made.

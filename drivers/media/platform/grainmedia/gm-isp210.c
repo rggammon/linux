@@ -6,6 +6,9 @@
 
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/delay.h>
+#include <linux/ktime.h>
+#include <linux/math64.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -13,6 +16,7 @@
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <media/v4l2-async.h>
+#include <media/v4l2-ctrls.h>
 #include <media/v4l2-device.h>
 #include <media/v4l2-fwnode.h>
 #include <media/v4l2-subdev.h>
@@ -27,6 +31,10 @@
 #define ISP_PRECISION		0x050
 #define ISP_BLACK_PRECISION	GENMASK(17, 16)
 #define ISP_INTERRUPT_MASK	0x3ec
+#define ISP_INPUT_SIZE		0x3d0
+#define ISP_OUTPUT_SIZE		0x3d4
+#define ISP_FRAME_COUNTER	0x3d8
+#define ISP_TEST_PATTERN		0x3f8
 #define ISP_INTERRUPTS		(GENMASK(31, 30) | GENMASK(27, 22) | \
 				 GENMASK(20, 15) | BIT(12) | BIT(8) | \
 				 BIT(4) | BIT(0))
@@ -41,6 +49,7 @@ struct gm_isp210 {
 	struct v4l2_subdev sd;
 	struct media_pad pads[2];
 	struct v4l2_async_notifier notifier;
+	struct v4l2_ctrl_handler ctrls;
 	struct v4l2_subdev *sensor;
 	unsigned int sensor_pad;
 	struct regmap *regs;
@@ -180,6 +189,61 @@ static int isp_get_selection(struct v4l2_subdev *sd,
 	return 0;
 }
 
+static int isp_check_input(struct gm_isp210 *isp)
+{
+	unsigned int first, last, size, output;
+	u64 elapsed, fps1000;
+	ktime_t start;
+	int ret;
+
+	ret = regmap_read(isp->regs, ISP_FRAME_COUNTER, &first);
+	if (ret)
+		return ret;
+	start = ktime_get();
+	msleep(1000);
+	ret = regmap_read(isp->regs, ISP_FRAME_COUNTER, &last);
+	if (ret)
+		return ret;
+	elapsed = ktime_to_ns(ktime_sub(ktime_get(), start));
+	ret = regmap_read(isp->regs, ISP_INPUT_SIZE, &size);
+	if (ret)
+		return ret;
+	ret = regmap_read(isp->regs, ISP_OUTPUT_SIZE, &output);
+	if (ret)
+		return ret;
+	fps1000 = div64_u64((u64)((last - first) & 0xffff) *
+			   NSEC_PER_SEC * 1000, elapsed);
+	if (size != 0x02cf04ff || output != 0x02d00500 ||
+	    fps1000 < 28000 || fps1000 > 32000) {
+		dev_err(isp->sd.dev, "input not ready: size=%08x output=%08x fps1000=%llu\n",
+			size, output, fps1000);
+		return -EPIPE;
+	}
+	dev_info(isp->sd.dev, "input ready: size=%08x output=%08x fps1000=%llu\n",
+		 size, output, fps1000);
+	return 0;
+}
+
+static int isp_set_control(struct v4l2_ctrl *ctrl)
+{
+	struct gm_isp210 *isp = container_of(ctrl->handler, struct gm_isp210, ctrls);
+	static const u32 patterns[] = { 0, 0x21000000, 0x31000000 };
+	int ret;
+
+	if (ctrl->id != V4L2_CID_TEST_PATTERN)
+		return -EINVAL;
+	ret = pm_runtime_get_if_in_use(isp->sd.dev);
+	if (ret <= 0)
+		return ret;
+	ret = regmap_write(isp->regs, ISP_TEST_PATTERN, patterns[ctrl->val]);
+	pm_runtime_put(isp->sd.dev);
+	return ret;
+}
+
+static const struct v4l2_ctrl_ops isp_ctrl_ops = {
+	.s_ctrl = isp_set_control,
+};
+
 static int isp_enable_streams(struct v4l2_subdev *sd,
 			      struct v4l2_subdev_state *state,
 			      u32 pad, u64 streams_mask)
@@ -228,11 +292,19 @@ static int isp_enable_streams(struct v4l2_subdev *sd,
 				 FIELD_PREP(ISP_BLACK_PRECISION, 2));
 	if (ret)
 		goto suspend;
+	ret = __v4l2_ctrl_handler_setup(&isp->ctrls);
+	if (ret)
+		goto suspend;
 	ret = v4l2_subdev_enable_streams(isp->sensor, isp->sensor_pad, BIT_ULL(0));
 	if (ret)
 		goto suspend;
 	ret = regmap_write(isp->regs, ISP_FUNCTION, ISP_CAPTURE);
+	if (!ret)
+		ret = isp_check_input(isp);
 	if (ret) {
+		stop_ret = regmap_write(isp->regs, ISP_FUNCTION, 0);
+		if (stop_ret)
+			dev_err(sd->dev, "ISP startup cleanup failed: %d\n", stop_ret);
 		stop_ret = v4l2_subdev_disable_streams(isp->sensor, isp->sensor_pad,
 						       BIT_ULL(0));
 		if (stop_ret)
@@ -376,6 +448,9 @@ static int isp_suspend(struct device *dev)
 
 static int isp_probe(struct platform_device *pdev)
 {
+	static const char * const patterns[] = {
+		"Disabled", "Vertical color bars", "Horizontal color bars",
+	};
 	static const struct regmap_config regmap_config = {
 		.reg_bits = 32,
 		.val_bits = 32,
@@ -420,10 +495,19 @@ static int isp_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 	mutex_init(&isp->lock);
+	v4l2_ctrl_handler_init(&isp->ctrls, 1);
+	isp->ctrls.lock = &isp->lock;
+	v4l2_ctrl_new_std_menu_items(&isp->ctrls, &isp_ctrl_ops,
+				     V4L2_CID_TEST_PATTERN, ARRAY_SIZE(patterns) - 1,
+				     0, 0, patterns);
+	ret = isp->ctrls.error;
+	if (ret)
+		goto cleanup_controls;
+	isp->sd.ctrl_handler = &isp->ctrls;
 	isp->sd.state_lock = &isp->lock;
 	ret = v4l2_subdev_init_finalize(&isp->sd);
 	if (ret)
-		goto cleanup_entity;
+		goto cleanup_controls;
 	platform_set_drvdata(pdev, &isp->sd);
 	pm_runtime_enable(dev);
 
@@ -452,7 +536,8 @@ cleanup_notifier:
 	v4l2_async_nf_cleanup(&isp->notifier);
 	pm_runtime_disable(dev);
 	v4l2_subdev_cleanup(&isp->sd);
-cleanup_entity:
+cleanup_controls:
+	v4l2_ctrl_handler_free(&isp->ctrls);
 	mutex_destroy(&isp->lock);
 	media_entity_cleanup(&isp->sd.entity);
 	return ret;
@@ -474,6 +559,7 @@ static void isp_remove(struct platform_device *pdev)
 	v4l2_async_nf_cleanup(&isp->notifier);
 	pm_runtime_disable(sd->dev);
 	v4l2_subdev_cleanup(sd);
+	v4l2_ctrl_handler_free(&isp->ctrls);
 	media_entity_cleanup(&sd->entity);
 	mutex_destroy(&isp->lock);
 }
