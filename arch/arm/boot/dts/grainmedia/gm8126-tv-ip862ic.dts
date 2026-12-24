@@ -136,6 +136,7 @@
 
 		port {
 			ov9710_out: endpoint {
+				remote-endpoint = <&isp_in>;
 				bus-type = <MEDIA_BUS_TYPE_PARALLEL>;
 				bus-width = <10>;
 				data-shift = <0>;
@@ -148,6 +149,35 @@
 
 &i2s {
 	status = "okay";
+};
+
+&isp {
+	status = "okay";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+
+			isp_in: endpoint {
+				remote-endpoint = <&ov9710_out>;
+				bus-type = <MEDIA_BUS_TYPE_PARALLEL>;
+				bus-width = <10>;
+				data-shift = <0>;
+				hsync-active = <1>;
+				vsync-active = <1>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+
+			isp_out: endpoint {
+			};
+		};
+	};
 };
 
 &pinctrl {
