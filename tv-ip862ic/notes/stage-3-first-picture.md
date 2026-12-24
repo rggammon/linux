@@ -5,7 +5,9 @@ geoduck-tools; hardware tests run from the laptop with `bbt.py`.
 Milestones are ordered: M1 sensor -> ISP counter/size without capture,
 M2 capture colour bars, M3 private real pictures, M4 private H.264.
 **Current status: M1, revised M2 and M3 passed; M4 playback passed.**
-The owner accepted finishing with M4's severe overexposure unresolved.
+The later single-boot discriminator records the M4 brightness issue as
+**scene light**: gain response persists with capture alone, MCP200 loaded
+idle and MCP200 encoding, without a sensor-register or brightness jump.
 This is a functioning capture/encode path, not production image tuning.
 Coordinator approved continuation on 2026-12-23: the initial four nearly
 black frames contain recurrent sensor hot pixels, not empty output.
@@ -18,6 +20,12 @@ The owner confirmed a lit room, clear lens and visible red/blue objects.
 
 ## Board facts added or changed
 
+- Added verified light/gain/exposure response.
+- Added owner-confirmed first-picture colour/orientation and sustained
+  cadence/restart qualification.
+- Updated H.264 DMABUF/playback and concurrent CMA budget.
+- Added the single-boot exposure discriminator and its scene-light
+  conclusion, correcting the earlier unattributed M4 exposure warning.
 - Corrected the Stage 2 pad-mux assumption to the observed stock
   CAP0/CAP1 option 1 baseline. The authoritative entry and correction
   are in the [board ledger](tv-ip862ic-board-wiring.md).
@@ -153,7 +161,8 @@ Concurrent contiguous-memory measurements (KiB):
 Keep CMA at **24 MiB**: no increase is needed for this tested buffer set.
 More consumers/buffers still require a fresh budget.
 
-### Explicit unresolved recording quality
+### Earlier recording-quality checkpoint
+The single-boot discriminator below supersedes this checkpoint's attribution.
 
 The earlier M3 still was owner-confirmed recognizable with correct
 colours/orientation. The M4 recordings are instead heavily overexposed,
@@ -173,6 +182,57 @@ them; the later runs snapshot sequence/bytes/flags first. The final run's
 per-frame byte sum matches the file exactly. An offline metadata-filter
 probe was rejected and discarded; the accepted file is the untouched
 native encoder output, not a timing-remuxed workaround.
+
+### Exposure Step 0: single-boot discriminator -- scene light
+
+Follow-up requested by the coordinator, 2026-12-23. The owner reported
+**no lamp or flashlight aimed into the lens during the previous M4 runs**
+and confirmed steady room light for this test. "Scene light" below does
+not assert that a direct flashlight caused the old recordings.
+
+Private `~/camlogs/bbt-20261223-203008/`, unchanged kernel
+`7.3.9-g2cfb680f6299`, **one RAM boot**, watchdog 25 s throughout.
+Capture-only cases precede MCP200 module loading; the second phase loads
+MCP200 but neither opens it nor queues encoder buffers; the third phase
+encodes 30 frames at each gain through the same DMABUF path. Exposure is
+821 lines and VBLANK 28 in every case; pattern off, same fixed own gamma.
+Each phase pauses for off-camera collection/review before proceeding.
+
+Mean luma, with min/max and percentiles retained in private
+`exposure-step0.json`:
+
+| Gain index | Capture only | MCP200 loaded, idle | Encoding |
+| --- | --- | --- | --- |
+| 9 | 0.130669 | 0.139562 | 0.139985 |
+| 32 | 3.218274 | 2.945599 | 2.555725 |
+| 63 | 20.397306 | 20.459504 | 18.687832 |
+
+Brightness rises with gain in **all three phases**. Neither probe nor
+encoding introduces the earlier near-white state; the small drift is
+reported rather than claimed bit-identical. All three encoded samples
+decode successfully. The sensor readbacks were taken **while streaming**
+by a private read-only helper holding the sensor's active-state/control
+lock and runtime-PM reference, not forced I2C userspace access:
+
+| Gain index | `0x00` | `0x10` | `0x16` | `0x13` | `0x3d` | `0x3e` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 9 | `09` | `35` | `03` | `00` | `3c` | `03` |
+| 32 | `30` | `35` | `03` | `00` | `3c` | `03` |
+| 63 | `7f` | `35` | `03` | `00` | `3c` | `03` |
+
+These rows match **exactly across all three phases**: automatic sensor
+control stays off (`0x13=0`), exposure is `0x0335=821`, VTS is
+`0x033c=828`, and only the requested gain changes. No unexpected register
+change was observed on loading or using MCP200. Readbacks, frame logs and
+images were saved to the laptop as phases completed.
+
+Per the coordinator's decision rule, record **scene light** and move on;
+there is no evidence here of encoder-induced exposure/register corruption.
+The particular illumination difference from the earlier sessions was not
+reconstructed. No production driver changes, automatic exposure algorithm,
+ISP-register sweep or additional block experiment was made.
+Watchdog recovery returned to stock in 88.0 s; serial, ping and HTTP 200
+passed. The complete single-boot BBT cycle passed in 405.5 s.
 
 ## Pad-mux correction and sources
 
@@ -452,10 +512,11 @@ authorized the light/gamma/M3/M4 continuation recorded above.
 - Own sRGB gamma is initialized in all three banks before enabling bit 5.
   DT test patterns have no verified replacement effect here and are not
   exposed. Statistics, image/command DMA and other optional blocks stay off.
-- **Track the M4 overexposure as unresolved.** A recognizable still is
-  proven; production video colour/exposure is not. Do not conceal this
-  limitation behind a successful RTSP connection. Stage 5 still owns
-  tuning/AE/AWB/denoise; no automatic controls were added in Stage 3.
+- Exposure Step 0 records **scene light**, not an MCP200-induced gain or
+  exposure change: gain response and all six sensor registers agree in one
+  boot before/after probe and during encoding. Fixed settings still cannot
+  adapt to illumination; production video tuning/AE/AWB/denoise remain
+  Stage 5. No automatic controls were added in Stage 3.
 
 All saved frames/PNG and raw logs stay in laptop `~/camlogs/`, not Git,
 the build host or upstream posts. The camera was returned to stock.

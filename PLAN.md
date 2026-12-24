@@ -375,8 +375,10 @@ replace live data on this route. Recurrent hot pixels/source control confirm
 the link; revised M2 passes by light/gain response. Own sRGB gamma gives an
 owner-confirmed recognizable, correctly coloured/oriented M3 image; 300
 contiguous frames and 20 start/stop cycles pass. M4 DMABUF output decodes to
-exactly ten seconds, with sufficient 24 MiB CMA. The owner accepted M4
-playback while explicitly leaving its severe overexposure unresolved.
+exactly ten seconds, with sufficient 24 MiB CMA. A later one-boot exposure
+discriminator preserves gain response and sensor registers before MCP200
+load, with it idle and while encoding: record scene light, not an encoder
+exposure fault. Fixed exposure still needs Stage 5 automation/tuning.
 Production tuning is not qualified; details in the Stage 3 note.
 
 - Stream on; capture a packed YUV 1280x720 frame from the ISP's centered
@@ -445,7 +447,7 @@ Production tuning is not qualified; details in the Stage 3 note.
 | 1 Data path | research complete; hardware discriminators recorded | Capture frame DMA / ISP statistics DMA established; local-video link strongly supported, needs selector test. Separate sync alone is insufficient: CAP +0x3c source 2 is key. All 24 cfg sections mapped (corrected count), ordered init, statistics sizes, ISP-DMA fallback assessment and Anyka comparison in both Stage 1 notes. No driver changes, hardware access or issue posts. |
 | 2 Sensor + DTS | 24 MHz fixed-day-mode hardware validation complete; WPS deferred | Independent oscillator confirmed with SoC clock gated; CMOS commits moved to side branch. ID/1280x800 BGGR10, controls, full register comparison, standby/error/rebind, Ethernet/MCP200, rear WPS LED and Reset verified; GPIO19 preserved. Owner deferred physical WPS test and unused night-only `0x7e`; see Stage 2 note for sources/validation caveats. |
 | 3a ISP plumbing | M1 and revised M2 passed | Pattern-off mean luma 2.53 -> 17.03 with gain, 50.17 with 4x exposure and 241.93 with flashlight. Live sensor/ISP/source-2 link confirmed. Keep mux 1 and watchdog/clock guards. |
-| 3b First frame | M3 passed; M4 playback passed with explicit quality caveat | Owner-confirmed own-gamma still, 300 contiguous frames at 30.011568 fps and 20 restarts. Native DMABUF H.264 decodes all 300 frames to exactly 10 s. M4 severe overexposure remains unresolved by owner decision; CMA stays 24 MiB. |
-| 4 divinus | ready for integration; image-quality issue must be tracked | Full-range UYVY capture and MCP200 DMABUF interoperability/playback verified; 8,532 KiB CMA free while encoding. M4 overexposure is not solved. Fixed controls/gamma only, no 3A. See Stage 3 handoff. |
+| 3b First frame | M3 and M4 passed; exposure discriminator records scene light | Owner-confirmed own-gamma still, 300 contiguous frames at 30.011568 fps, 20 restarts and native ten-second DMABUF H.264. Same-boot gain9/32/63 response and six sensor registers match with capture alone / MCP200 idle / encoding. CMA stays 24 MiB. |
+| 4 divinus | ready for integration; fixed-exposure limitations remain | Full-range UYVY capture and MCP200 DMABUF interoperability/playback verified; 8,532 KiB CMA free active. No MCP200-linked exposure jump in the controlled test. Fixed gamma/controls only; illumination adaptation and tuning remain Stage 5. |
 | 5 3A/tuning | not started | |
 | 6 Board/PTZ | not started | |
