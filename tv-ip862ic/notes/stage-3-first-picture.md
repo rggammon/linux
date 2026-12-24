@@ -4,7 +4,9 @@ Work started 2026-12-23. Kernel edits, builds and commits are on
 geoduck-tools; hardware tests run from the laptop with `bbt.py`.
 Milestones are ordered: M1 sensor -> ISP counter/size without capture,
 M2 capture colour bars, M3 private real pictures, M4 private H.264.
-**Current status: M1, revised M2 and M3 passed; M4 in progress.**
+**Current status: M1, revised M2 and M3 passed; M4 playback passed.**
+The owner accepted finishing with M4's severe overexposure unresolved.
+This is a functioning capture/encode path, not production image tuning.
 Coordinator approved continuation on 2026-12-23: the initial four nearly
 black frames contain recurrent sensor hot pixels, not empty output.
 M2 is redefined as clear light/gain response; DT colour bars are not
@@ -114,6 +116,63 @@ problem: saving only the final frame or no frame gives contiguous
 sequences. No speculative capture-chain change or PR #567 backport was
 needed. Recurrent pixels and the light response already establish real
 sensor content; the first recognizable picture is now owner-confirmed.
+
+## M4: DMABUF and ten-second H.264 playback PASS, quality caveat
+
+Both existing queues support DMABUF. A private target tester exports four
+capture MMAP buffers, imports them into MCP200's VIDEO_OUTPUT queue,
+and uses two MMAP coded-output buffers. It never copies raw pixels to
+feed the encoder and returns each source buffer immediately after encode
+completion. Only compressed bytes are written during the recording.
+All frame/video transfers go directly from camera RAM to laptop camlogs,
+never through the build host or Git. No encoder-driver changes were made.
+
+Final run: `~/camlogs/bbt-20261223-193001/`, kernel
+`7.3.9-ga8505dee4d2e`, own gamma, test pattern off, gain 32,
+exposure 821, VBLANK 28 (controls explicitly applied after stream-on):
+
+- Native `first-picture.h264`: **1,280,436 bytes**, **1280x720 H.264
+  Baseline**, **300 frames**. Every frame decodes with FFmpeg `-xerror`.
+- Capture sequences **3..302**, no gaps or error-buffer flags; 10.179982 s
+  wall time including startup waiting and the final diagnostic raw write.
+- FFprobe packet durations sum to **exactly 10 seconds**; FFmpeg finishes
+  decoding at `00:00:10.00`, 30 fps. Do not mistake the 60-Hz SPS timing
+  clock / reported `r_frame_rate` for a 60-fps picture stream.
+- Stock watchdog recovery, serial/ping/HTTP pass; complete cycle 305.4 s.
+
+Concurrent contiguous-memory measurements (KiB):
+
+| Phase | CMA total | CMA free |
+| --- | --- | --- |
+| Both drivers loaded, before video buffers | 24,576 | 24,308 |
+| Four exported raw + two coded queues allocated | 24,576 | 11,468 |
+| Encoder reference/reconstruction/info/chain active | 24,576 | **8,532** |
+| Both queues/encoder context released | 24,576 | 24,308 |
+| Video modules unloaded | 24,576 | 24,316 |
+
+Keep CMA at **24 MiB**: no increase is needed for this tested buffer set.
+More consumers/buffers still require a fresh budget.
+
+### Explicit unresolved recording quality
+
+The earlier M3 still was owner-confirmed recognizable with correct
+colours/orientation. The M4 recordings are instead heavily overexposed,
+with clipped highlights and a magenta cast. A cache-synchronized raw
+reference saved from the last capture DMABUF **after encoding** is also
+clipped (luma 94 / 244.777925 / 250), and closely resembles its decoded
+H.264 frame. This does not isolate pre-encode from post-encode buffer
+contents, so neither the scene alone nor the codec is declared the cause.
+Reapplying the known fixed controls after stream-on did not resolve it.
+The owner explicitly chose **finish with M4 playback passing and
+overexposure documented**, rather than a further before/after-buffer
+diagnostic. No further ISP/capture experiments followed that decision.
+
+Earlier M4 runs `191307`, `191932`, `192438` also decode 300 frames.
+A private logging bug initially printed fields after QBUF had overwritten
+them; the later runs snapshot sequence/bytes/flags first. The final run's
+per-frame byte sum matches the file exactly. An offline metadata-filter
+probe was rejected and discarded; the accepted file is the untouched
+native encoder output, not a timing-remuxed workaround.
 
 ## Pad-mux correction and sources
 
@@ -248,6 +307,10 @@ below. No real-picture or chroma-order claim is made.
 
 ### Initial M2 measurement: DMA completes, bars FAIL
 
+This and the following stop-gate sections describe the **earlier checkpoint**.
+The coordinator's correction and successful light/image tests above supersede
+their old link-blocker conclusion; the measurements are retained as evidence.
+
 New QEMU `b50d2a638d01` with the reference DTB/OV7725 and this media
 graph passed two 30-frame runs: 640x480, 614,400 bytes, zero sequence
 gaps, 30.072 and 29.959 fps. This validates the reference route, not
@@ -360,21 +423,39 @@ solicit a fresh stock prompt. Final QEMU checks include two 30-frame reference
 OV7725 runs (zero gaps, about 30 fps) and an injected active-stream EOS:
 the reader exits with EIO and PMU capture clock is restored to source 2.
 This final EOS/disconnect path is emulation-tested, not camera-hot-unbind
-qualified; no further ISP/capture hardware tests were run after the stop.
+qualified. That checkpoint stopped hardware tests; the coordinator later
+authorized the light/gamma/M3/M4 continuation recorded above.
 
 ## Stage 4 (divinus) handoff
 
-Do not treat this as a usable camera/encoder source yet: **M2 blocks
-Stage 4**. The media graph and packed 1280x720/stride 2560 queue exist,
-but frames are essentially black and capture still shows two sequence
-gaps per 30-frame sample. Correct bars/chroma, recognizable sensor data,
-sustained cadence, repeated start/stop and a playable H.264 remain required.
-Discover video nodes by driver/card identity, not number: loading MCP200
-first gives it video0; these capture-only tests used video0 for capture.
-The capture export/import ioctls exist, but capture-to-MCP200 DMABUF
-interoperability, encoder memory budget and 10-second output are untested.
-Keep CMA at 24 MiB until concurrent needs are measured. Fixed sensor
-exposure/gain remain Stage 2 defaults; no 3A or tuning was added.
-Before any M3 attempt, ask the owner about lighting and camera view.
+- Proven graph: OV9710 SBGGR10_1X10 1280x800 -> ISP crop (0,40),
+  1280x720 -> cap0 local-video source **2**, packed **UYVY**, stride 2560,
+  **1,843,200 bytes**, full range / BT.601 matrix / sRGB transfer.
+  Source 1 times out; live sensor pixels, light response and owner-confirmed
+  colours/orientation establish the source-2 link.
+- Keep pad mux **1**, PMU capture clock 0 only after the same-start live
+  ISP counter/size proof, and hardware watchdog/logging. Lists are armed on
+  safe internal clock 2 before ISP/sensor start; stop/error/disconnect restores
+  that clock before upstream shutdown. Do not register unused capture gates.
+- M3: 300 gap-free frames at 30.011568 fps, 20 restarts. The earlier losses
+  were a mid-stream blocking frame-save artifact, not a sustained driver
+  defect. Avoid holding scarce capture buffers for filesystem/network I/O.
+- Capture EXPBUF -> MCP200 DMABUF import works; native 300-frame/10-second
+  H.264 decodes. Four raw + two coded buffers and encoder working storage
+  leave 8,532 KiB CMA free; retain 24 MiB CMA for this budget.
+- Discover nodes by driver/card, not number. Loading MCP200 first gives
+  encoder video0 and capture video1; capture-only tests used video0.
+- Sensor controls are forwarded through the ISP. Defaults remain gain 9,
+  exposure 821, VBLANK 28; the M3/M4 fixed test used gain 32. The clock
+  guard currently expects the approximately 30-fps base mode on start;
+  Step A's slow exposure was applied only after that proof.
+- Own sRGB gamma is initialized in all three banks before enabling bit 5.
+  DT test patterns have no verified replacement effect here and are not
+  exposed. Statistics, image/command DMA and other optional blocks stay off.
+- **Track the M4 overexposure as unresolved.** A recognizable still is
+  proven; production video colour/exposure is not. Do not conceal this
+  limitation behind a successful RTSP connection. Stage 5 still owns
+  tuning/AE/AWB/denoise; no automatic controls were added in Stage 3.
+
 All saved frames/PNG and raw logs stay in laptop `~/camlogs/`, not Git,
 the build host or upstream posts. The camera was returned to stock.
