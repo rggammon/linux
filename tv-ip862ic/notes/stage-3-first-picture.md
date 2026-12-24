@@ -83,3 +83,11 @@ The stock size-info word `+0x3d0=0x02cf04ff` encodes 1279/719 despite
 the datasheet's width/height prose; `+0x3d4=0x02d00500` is 1280/720.
 M1 must compare actual readbacks, not incorrectly require `+0x3d0`
 to equal the programmed source-size register.
+
+First M1 measurement run, private `~/camlogs/bbt-20261223-165916/`,
+passed the counter/geometry/mux checks but is **not a passing BBT cycle**:
+recovery incorrectly probed the healthy RAM shell at 38400 before its
+SD check, causing a serial-command timeout. Watchdog recovery then
+returned to stock with serial/ping/HTTP confirmed. BBT now probes the
+known RAM baud first; a focused regression covers this ordering.
+M1 will be repeated before advancing to M2.

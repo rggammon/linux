@@ -86,6 +86,30 @@ class RecoveryTests(unittest.TestCase):
         camera.catch_uboot.assert_called_once()
         camera.shell.send.assert_any_call("run boot_vendor")
 
+    def test_watchdog_recovery_checks_live_shell_at_correct_baud(self):
+        camera = bbt.Camera.__new__(bbt.Camera)
+        camera.args = type("Args", (), {"camera_ip": "192.168.50.6"})()
+        camera.shell = unittest.mock.Mock()
+        camera.state = "openipc"
+        camera.watchdog_pid = 123
+        camera.probe = unittest.mock.Mock(return_value=b"root@openipc-gm8126:~# ")
+        camera.check_sd = unittest.mock.Mock()
+        def recovered(**kwargs):
+            camera.state = "stock"
+            camera.watchdog_pid = None
+        camera.wait_watchdog = unittest.mock.Mock(side_effect=recovered)
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.status = 200
+        with patch("bbt.subprocess.run") as run, \
+                patch("bbt.urllib.request.build_opener") as opener:
+            run.return_value.returncode = 0
+            opener.return_value.open.return_value = response
+            camera.restore_stock()
+        camera.probe.assert_called_once_with(115200, 3)
+        camera.check_sd.assert_called_once()
+        camera.shell.run.assert_called_once_with("kill -STOP 123", 5)
+        camera.wait_watchdog.assert_called_once_with(force_vendor=False)
+
     def test_watchdog_proof_does_not_run_test_or_install_modules(self):
         camera = bbt.Camera.__new__(bbt.Camera)
         camera.args = type("Args", (), {"watchdog": 25, "watchdog_expire": True})()

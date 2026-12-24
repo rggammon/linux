@@ -256,13 +256,15 @@ class Camera:
         print("Returning to stock...", flush=True)
         sd_error = None
         if self.watchdog_pid is not None:
-            # A stalled test may already have consumed the reset banner.
-            out = self.probe(38400, 3)
-            if STOCK.search(out):
-                self.state = "stock"
+            out = self.probe(115200, 3)
+            if UBOOT.search(out):
+                self.state = "uboot"
                 self.watchdog_pid = None
-            else:
-                self.shell.s.baudrate = 115200
+            elif b"Hit Ctrl-C" in out:
+                self.catch_uboot(banner_seen=True)
+                self.watchdog_pid = None
+            elif PROMPT.search(out) or LOGIN.search(out):
+                self.shell.login()
                 try:
                     self.check_sd()
                 except (RuntimeError, TimeoutError) as error:
@@ -274,6 +276,14 @@ class Camera:
                 except (RuntimeError, TimeoutError) as error:
                     print(f"Watchdog feeder stop unavailable: {error}", flush=True)
                 self.wait_watchdog(force_vendor=sd_error is not None)
+            else:
+                # The failed test may have consumed the reset banner.
+                # Listen at stock baud; do not corrupt a healthy RAM shell
+                # by probing it at the wrong baud before the SD check.
+                self.shell.s.baudrate = 38400
+                self.read([STOCK], 180)
+                self.state = "stock"
+                self.watchdog_pid = None
         # Recover an interrupted transfer or test before identifying the shell.
         self.shell.s.write(b"\x03")
         if self.state not in ("uboot", "stock"):
