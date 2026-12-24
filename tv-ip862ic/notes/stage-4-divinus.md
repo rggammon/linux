@@ -179,8 +179,14 @@ warning was found in the collected dmesg.
 
 The endurance BBT cycle returned to stock in **87.1 s** by watchdog,
 serial shell/ping/HTTP 200 confirmed; complete cycle **2,290.0 s**.
-The final owner-view run is bounded to 30 minutes with automatic
-watchdog stock recovery. Its completion is recorded below after teardown.
+Final owner viewing: private `stage4-first-20261224-150347`, same
+binary/kernel and fixed gain/exposure, another 30-minute live window.
+The owner confirms visible video and **delay under 0.5 s**, and reports
+muted low-light colour/no automatic response to room lights. The client
+and divinus finished normally; queues released, free CMA returned to
+24,308 KiB. BBT then returned to stock in **85.7 s**, serial shell/ping/
+HTTP 200 confirmed; complete cycle **2,101.1 s**. Streaming is stopped
+and the camera is back on stock.
 
 Host validation: focused exact-platform/node discovery, DMABUF ownership,
 timestamp/error-cleanup, Annex-B/SPS/PPS, per-client drop/recovery,
