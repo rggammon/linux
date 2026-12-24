@@ -4,7 +4,7 @@ Work started 2026-12-23. Kernel edits, builds and commits are on
 geoduck-tools; hardware tests run from the laptop with `bbt.py`.
 Milestones are ordered: M1 sensor -> ISP counter/size without capture,
 M2 capture colour bars, M3 private real pictures, M4 private H.264.
-**Current status: M1 passed; live sensor -> ISP -> cap0 -> DRAM confirmed.**
+**Current status: M1 and revised M2 passed; M3/M4 in progress.**
 Coordinator approved continuation on 2026-12-23: the initial four nearly
 black frames contain recurrent sensor hot pixels, not empty output.
 M2 is redefined as clear light/gain response; DT colour bars are not
@@ -42,6 +42,29 @@ VTS 3312 (VBLANK 2512, four times the default 828-line period), and
 63/821 with an owner-confirmed flashlight. All use test pattern off.
 Step B (full low ISP register comparison and ordered block diagnostics)
 is authorized only if the flashlight case remains black.
+
+## Revised M2: light/gain response PASS
+
+`~/camlogs/bbt-20261223-183945/`, kernel `7.3.9-g9b5ea4f626d2`.
+The owner confirmed lighting, clear lens and red/blue targets, then
+separately confirmed the flashlight. The pattern read zero in all cases.
+Sensor controls were set/read back through the capture node. The
+30-fps clock proof ran before increasing VBLANK during streaming.
+
+| Case | Gain index | Exposure (lines) | VBLANK | Luma min / mean / max |
+| --- | --- | --- | --- | --- |
+| Lit room, defaults | 9 | 821 | 28 | 0 / 2.526800 / 244 |
+| Lit room, high gain | 63 | 821 | 28 | 0 / 17.033668 / 244 |
+| Fourfold exposure/period | 63 | 3284 | 2512 | 0 / 50.171669 / 244 |
+| Flashlight, case 2 timing | 63 | 821 | 28 | 160 / 241.932075 / 242 |
+
+Each saved frame is exactly 1,843,200 bytes. Moving frame saving from
+the fifth frame to the last eliminated the earlier two gaps: all four
+30-frame sequences are contiguous (3..32), about 30.013 fps normally
+and 7.503 fps for fourfold VTS. The earlier losses are consistent with
+holding a dequeued buffer during the synchronous frame write, not proof
+of a driver-chain defect. A separate 300-frame log is still required.
+Step B was not needed. Stock recovery and the full BBT cycle passed.
 
 ## Pad-mux correction and sources
 
