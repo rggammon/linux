@@ -395,12 +395,29 @@ Production tuning is not qualified; details in the Stage 3 note.
 
 ### Stage 4: streaming with divinus
 
-- divinus backend for GM8126 (V4L2 capture + `gm-mcp200`), based on
-  `ak_v4l2.c`. Basic RTSP at the proven 1280x720 ISP crop (and maybe a
-  sub-stream via the scaler).
-- Package for the OpenIPC firmware build.
+- Separate divinus GM8126 V4L2 backend, based on the Anyka lifecycle but
+  using UYVY and capture EXPBUF -> MCP200 DMABUF without CPU raw access.
+  One native 1280x720 H.264 RTSP stream only; no audio, OSD, sub-stream,
+  JPEG or PTZ. Manual V4L2 gain/exposure remains available while streaming.
+- Exact device-tree/platform and QUERYCAP driver/card discovery; capture
+  timestamps, SPS/PPS + requested IDR for new viewers, bounded nonblocking
+  per-client encoded queues, clean stop/restart and external BBT watchdog.
+- RAM-only static build, LAN passwords, no service/flash installation.
+  Firmware packaging belongs to the later board/profile work.
 
 **Exit:** VLC plays RTSP from the camera on OpenIPC.
+
+**2026-12-24 automated qualification passed:** divinus fork branch
+`gm8126-v4l2`, native RTSP at 30.012..30.014 fps, 54,026 decoded frames
+over 30 minutes, zero capture gaps, two clients, ten reconnects with
+SPS/PPS + IDR, ten clean restarts. Steady divinus CPU 7.57%, total 9.90%;
+RSS 1,596..1,600 KiB and free CMA 8,532 KiB. Stock recovered.
+Owner confirms smooth dim-room video and live delay under 0.5 s.
+Colour remains muted in low light, with no automatic illumination
+adaptation under fixed manual controls. Decoded-frame/player range
+attribution remains unqualified.
+Full-range H.264 metadata is a deferred kernel issue, not a divinus
+workaround. Details: `tv-ip862ic/notes/stage-4-divinus.md`.
 
 ### Stage 5: 3A and tuning
 
@@ -448,6 +465,6 @@ Production tuning is not qualified; details in the Stage 3 note.
 | 2 Sensor + DTS | 24 MHz fixed-day-mode hardware validation complete; WPS deferred | Independent oscillator confirmed with SoC clock gated; CMOS commits moved to side branch. ID/1280x800 BGGR10, controls, full register comparison, standby/error/rebind, Ethernet/MCP200, rear WPS LED and Reset verified; GPIO19 preserved. Owner deferred physical WPS test and unused night-only `0x7e`; see Stage 2 note for sources/validation caveats. |
 | 3a ISP plumbing | M1 and revised M2 passed | Pattern-off mean luma 2.53 -> 17.03 with gain, 50.17 with 4x exposure and 241.93 with flashlight. Live sensor/ISP/source-2 link confirmed. Keep mux 1 and watchdog/clock guards. |
 | 3b First frame | M3 and M4 passed; exposure discriminator records scene light | Owner-confirmed own-gamma still, 300 contiguous frames at 30.011568 fps, 20 restarts and native ten-second DMABUF H.264. Same-boot gain9/32/63 response and six sensor registers match with capture alone / MCP200 idle / encoding. CMA stays 24 MiB. |
-| 4 divinus | ready for integration; fixed-exposure limitations remain | Full-range UYVY capture and MCP200 DMABUF interoperability/playback verified; 8,532 KiB CMA free active. No MCP200-linked exposure jump in the controlled test. Fixed gamma/controls only; illumination adaptation and tuning remain Stage 5. |
+| 4 divinus | live playback/endurance/reconnect/restart passed; fixed-exposure limitations remain | Separate DMABUF-only native 720p backend; 54,026 frames decoded over 30 minutes, zero capture gaps, two clients, ten reconnects and ten process restarts. 7.57% divinus CPU, RSS 1,596..1,600 KiB, active free CMA 8,532 KiB. Owner confirms smooth video and delay under 0.5 s; muted low-light colour/no automatic adaptation remain Stage 5. Stock recovery passed; AE and full-range VUI decision deferred. |
 | 5 3A/tuning | not started | |
 | 6 Board/PTZ | not started | |
