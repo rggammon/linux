@@ -4,7 +4,7 @@ Work started 2026-12-23. Kernel edits, builds and commits are on
 geoduck-tools; hardware tests run from the laptop with `bbt.py`.
 Milestones are ordered: M1 sensor -> ISP counter/size without capture,
 M2 capture colour bars, M3 private real pictures, M4 private H.264.
-**Current status: M1 and revised M2 passed; M3/M4 in progress.**
+**Current status: M1, revised M2 and M3 passed; M4 in progress.**
 Coordinator approved continuation on 2026-12-23: the initial four nearly
 black frames contain recurrent sensor hot pixels, not empty output.
 M2 is redefined as clear light/gain response; DT colour bars are not
@@ -81,6 +81,39 @@ entries per word, with input steps 1 below 2048, 2 below 3072 and 4
 thereafter: 1408 words per bank. All three banks (R `0x1000`,
 G `0x3000`, B `0x5000`) are populated before enabling gamma bit 5.
 CMI/single-LUT mode remains off. Hardware image acceptance follows.
+
+## M3: recognizable image, cadence and restart PASS
+
+Own-gamma snapshots: `~/camlogs/bbt-20261223-185322/`, kernel
+`7.3.9-g556a88392776`. Gamma enabled readback is `0x80000020` and
+pattern remains zero. Mean luma is 60.916318 at gain 9 and 179.536394
+at gain 63 (same 821-line exposure). The owner viewed the private
+UYVY/full-range preview and explicitly confirmed **red/blue correct,
+upright, not mirrored, recognizable and acceptable for Stage 3**.
+This accepts stock BGGR10 input phase/orientation and UYVY byte order
+for the live link; no Bayer/UV/orientation workaround was needed.
+Maximum gain is visibly grainy, warm and over-bright in highlights;
+fixed WB/exposure/black-level tuning and denoise remain Stage 5.
+
+Qualification: `~/camlogs/bbt-20261223-190657/`, same kernel, gain 32,
+exposure 821, VBLANK 28, fixed own gamma:
+
+- **300 frames**, exact 1,843,200-byte payloads, sequence **3..302**
+  without gaps, **30.011568 fps** from first/last timestamps, no error
+  buffer flags or capture/ISP errors observed.
+- **20 start/stop cycles**, ten frames each, all contiguous and
+  30.011-30.014 fps. Stream-on rechecks ISP counter/size before capture
+  selects CAP0_CLK; clocks and buffers are released between cycles.
+- CMA after cleanup: 24,316 KiB free out of 24,576 KiB. No change.
+- Hardware watchdog stock recovery, serial/ping/HTTP pass; complete
+  qualification BBT cycle 269.5 s.
+
+The earlier two losses were caused by synchronous private frame saving
+while holding a capture buffer at frame 5, not a persistent cadence
+problem: saving only the final frame or no frame gives contiguous
+sequences. No speculative capture-chain change or PR #567 backport was
+needed. Recurrent pixels and the light response already establish real
+sensor content; the first recognizable picture is now owner-confirmed.
 
 ## Pad-mux correction and sources
 
