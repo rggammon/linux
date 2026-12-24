@@ -16,7 +16,6 @@
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <media/v4l2-async.h>
-#include <media/v4l2-ctrls.h>
 #include <media/v4l2-device.h>
 #include <media/v4l2-fwnode.h>
 #include <media/v4l2-subdev.h>
@@ -49,7 +48,6 @@ struct gm_isp210 {
 	struct v4l2_subdev sd;
 	struct media_pad pads[2];
 	struct v4l2_async_notifier notifier;
-	struct v4l2_ctrl_handler ctrls;
 	struct v4l2_subdev *sensor;
 	unsigned int sensor_pad;
 	struct regmap *regs;
@@ -98,6 +96,7 @@ static const struct reg_sequence isp_fixed_setup[] = {
 	{ 0x0c8, 0x0ead0f54 },
 	{ 0x0cc, 0x00000200 },
 	{ 0x0ec, 0x01000100 },
+	{ ISP_TEST_PATTERN, 0 },
 };
 
 static void isp_fill_format(struct v4l2_mbus_framefmt *format, u32 pad)
@@ -224,26 +223,6 @@ static int isp_check_input(struct gm_isp210 *isp)
 	return 0;
 }
 
-static int isp_set_control(struct v4l2_ctrl *ctrl)
-{
-	struct gm_isp210 *isp = container_of(ctrl->handler, struct gm_isp210, ctrls);
-	static const u32 patterns[] = { 0, 0x21000000, 0x31000000 };
-	int ret;
-
-	if (ctrl->id != V4L2_CID_TEST_PATTERN)
-		return -EINVAL;
-	ret = pm_runtime_get_if_in_use(isp->sd.dev);
-	if (ret <= 0)
-		return ret;
-	ret = regmap_write(isp->regs, ISP_TEST_PATTERN, patterns[ctrl->val]);
-	pm_runtime_put(isp->sd.dev);
-	return ret;
-}
-
-static const struct v4l2_ctrl_ops isp_ctrl_ops = {
-	.s_ctrl = isp_set_control,
-};
-
 static int isp_enable_streams(struct v4l2_subdev *sd,
 			      struct v4l2_subdev_state *state,
 			      u32 pad, u64 streams_mask)
@@ -290,9 +269,6 @@ static int isp_enable_streams(struct v4l2_subdev *sd,
 		goto suspend;
 	ret = regmap_update_bits(isp->regs, ISP_PRECISION, ISP_BLACK_PRECISION,
 				 FIELD_PREP(ISP_BLACK_PRECISION, 2));
-	if (ret)
-		goto suspend;
-	ret = __v4l2_ctrl_handler_setup(&isp->ctrls);
 	if (ret)
 		goto suspend;
 	ret = v4l2_subdev_enable_streams(isp->sensor, isp->sensor_pad, BIT_ULL(0));
@@ -390,6 +366,7 @@ static int isp_bound(struct v4l2_async_notifier *notifier,
 		return dev_err_probe(isp->sd.dev, ret, "sensor link failed\n");
 	isp->sensor_pad = pad;
 	isp->sensor = sensor;
+	isp->sd.ctrl_handler = sensor->ctrl_handler;
 	return 0;
 }
 
@@ -411,6 +388,7 @@ static void isp_unbind(struct v4l2_async_notifier *notifier,
 	}
 	state = v4l2_subdev_lock_and_get_active_state(&isp->sd);
 	isp->sensor = NULL;
+	isp->sd.ctrl_handler = NULL;
 	v4l2_subdev_unlock_state(state);
 }
 
@@ -451,9 +429,6 @@ static int isp_suspend(struct device *dev)
 
 static int isp_probe(struct platform_device *pdev)
 {
-	static const char * const patterns[] = {
-		"Disabled", "Vertical color bars", "Horizontal color bars",
-	};
 	static const struct regmap_config regmap_config = {
 		.reg_bits = 32,
 		.val_bits = 32,
@@ -498,19 +473,10 @@ static int isp_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 	mutex_init(&isp->lock);
-	v4l2_ctrl_handler_init(&isp->ctrls, 1);
-	isp->ctrls.lock = &isp->lock;
-	v4l2_ctrl_new_std_menu_items(&isp->ctrls, &isp_ctrl_ops,
-				     V4L2_CID_TEST_PATTERN, ARRAY_SIZE(patterns) - 1,
-				     0, 0, patterns);
-	ret = isp->ctrls.error;
-	if (ret)
-		goto cleanup_controls;
-	isp->sd.ctrl_handler = &isp->ctrls;
 	isp->sd.state_lock = &isp->lock;
 	ret = v4l2_subdev_init_finalize(&isp->sd);
 	if (ret)
-		goto cleanup_controls;
+		goto cleanup_entity;
 	platform_set_drvdata(pdev, &isp->sd);
 	pm_runtime_enable(dev);
 
@@ -539,8 +505,7 @@ cleanup_notifier:
 	v4l2_async_nf_cleanup(&isp->notifier);
 	pm_runtime_disable(dev);
 	v4l2_subdev_cleanup(&isp->sd);
-cleanup_controls:
-	v4l2_ctrl_handler_free(&isp->ctrls);
+cleanup_entity:
 	mutex_destroy(&isp->lock);
 	media_entity_cleanup(&isp->sd.entity);
 	return ret;
@@ -564,7 +529,6 @@ static void isp_remove(struct platform_device *pdev)
 	v4l2_async_nf_cleanup(&isp->notifier);
 	pm_runtime_disable(sd->dev);
 	v4l2_subdev_cleanup(sd);
-	v4l2_ctrl_handler_free(&isp->ctrls);
 	media_entity_cleanup(&sd->entity);
 	mutex_destroy(&isp->lock);
 }

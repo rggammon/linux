@@ -4,8 +4,15 @@ Work started 2026-12-23. Kernel edits, builds and commits are on
 geoduck-tools; hardware tests run from the laptop with `bbt.py`.
 Milestones are ordered: M1 sensor -> ISP counter/size without capture,
 M2 capture colour bars, M3 private real pictures, M4 private H.264.
-**M1 passed. M2 is blocked: frames complete, but late colour bars are black.**
-Stopped at the owner's M2 failure gate. M3/M4 were not attempted.
+**Current status: M1 passed; live sensor -> ISP -> cap0 -> DRAM confirmed.**
+Coordinator approved continuation on 2026-12-23: the initial four nearly
+black frames contain recurrent sensor hot pixels, not empty output.
+M2 is redefined as clear light/gain response; DT colour bars are not
+required and their unverified driver control is removed. The previous
+stop and its measurements below are historical evidence, superseded by
+this decision. M3/M4 qualification remains pending.
+
+The owner confirmed a lit room, clear lens and visible red/blue objects.
 
 ## Board facts added or changed
 
@@ -21,6 +28,20 @@ Stopped at the owner's M2 failure gate. M3/M4 were not attempted.
 - Measured source-2-only full-size capture completion, source-1 timeout,
   and failed late-pattern content after restoring stock source offset.
   Chroma order, image fidelity and the actual ISP image handoff remain open.
+
+**Coordinator correction:** the last statement is superseded for the
+link itself. In the four private frames, 275-299 pixels have nonzero
+luma and pairwise intersections recur at 42-55 coordinates, including
+across boots (random expectation about 0.1). With source 2 completing and
+source 1 timing out, this confirms live sensor data through the ISP and
+capture. Chroma, brightness and image fidelity still need qualification.
+The ledger records both old and corrected conclusions.
+
+Step A will compare gain/exposure 9/821, 63/821, then 63/3284 with
+VTS 3312 (VBLANK 2512, four times the default 828-line period), and
+63/821 with an owner-confirmed flashlight. All use test pattern off.
+Step B (full low ISP register comparison and ordered block diagnostics)
+is authorized only if the flashlight case remains black.
 
 ## Pad-mux correction and sources
 
