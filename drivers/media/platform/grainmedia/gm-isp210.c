@@ -1,0 +1,503 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * GM8126 ISP210: fixed 1280x800 Bayer input, centered 1280x720 YCbCr output.
+ * Register definitions: GM8126 rev 0.4, chapters 4 and 20.
+ */
+
+#include <linux/bitfield.h>
+#include <linux/clk.h>
+#include <linux/mfd/syscon.h>
+#include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
+#include <linux/regmap.h>
+#include <media/v4l2-async.h>
+#include <media/v4l2-device.h>
+#include <media/v4l2-fwnode.h>
+#include <media/v4l2-subdev.h>
+
+#define PMU_POWER		0x0c
+#define PMU_ISP_OFF		BIT(12)
+#define ISP_FUNCTION		0x000
+#define ISP_CAPTURE		BIT(31)
+#define ISP_RESET		0x008
+#define ISP_SW_RESET		BIT(28)
+#define ISP_RESET_DELAY		GENMASK(27, 24)
+#define ISP_PRECISION		0x050
+#define ISP_BLACK_PRECISION	GENMASK(17, 16)
+#define ISP_INTERRUPT_MASK	0x3ec
+#define ISP_INTERRUPTS		(GENMASK(31, 30) | GENMASK(27, 22) | \
+				 GENMASK(20, 15) | BIT(12) | BIT(8) | \
+				 BIT(4) | BIT(0))
+#define ISP_SINK			0
+#define ISP_SOURCE		1
+#define ISP_WIDTH		1280
+#define ISP_SENSOR_HEIGHT	800
+#define ISP_HEIGHT		720
+#define ISP_CROP_TOP		40
+
+struct gm_isp210 {
+	struct v4l2_subdev sd;
+	struct media_pad pads[2];
+	struct v4l2_async_notifier notifier;
+	struct v4l2_subdev *sensor;
+	unsigned int sensor_pad;
+	struct regmap *regs;
+	struct regmap *pmu;
+	struct clk *clk;
+	/* Serializes active pad state and stream transitions. */
+	struct mutex lock;
+	bool streaming;
+};
+
+static inline struct gm_isp210 *to_isp(struct v4l2_subdev *sd)
+{
+	return container_of(sd, struct gm_isp210, sd);
+}
+
+/*
+ * Geometry and fixed coefficients match the measured stock day registers.
+ * LUT-dependent processing, statistics, image DMA and command DMA stay off.
+ */
+static const struct reg_sequence isp_fixed_setup[] = {
+	{ 0x00c, 0x00000000 },
+	{ 0x014, 0x00000e21 },
+	{ 0x020, 0x03200500 },
+	{ 0x024, 0x00280000 },
+	{ 0x028, 0x02d00500 },
+	{ 0x02c, 0x000800a0 },
+	{ 0x030, 0x02d00500 },
+	{ 0x034, 0x00000000 },
+	{ 0x038, 0x02d00500 },
+	{ 0x03c, 0x00000005 },
+	{ 0x058, 0x03030303 },
+	{ 0x090, 0x07d404a4 },
+	{ 0x094, 0x04000400 },
+	{ 0x098, 0x04000400 },
+	{ 0x09c, 0x00000400 },
+	{ 0x0a0, 0x0f6a0526 },
+	{ 0x0a4, 0x00000f2b },
+	{ 0x0a8, 0x051a0f48 },
+	{ 0x0ac, 0x00000f7c },
+	{ 0x0b0, 0x0cb30031 },
+	{ 0x0b4, 0x000006ef },
+	{ 0x0b8, 0x0e540200 },
+	{ 0x0bc, 0x00000fad },
+	{ 0x0c0, 0x02590132 },
+	{ 0x0c4, 0x00000074 },
+	{ 0x0c8, 0x0ead0f54 },
+	{ 0x0cc, 0x00000200 },
+	{ 0x0ec, 0x01000100 },
+};
+
+static void isp_fill_format(struct v4l2_mbus_framefmt *format, u32 pad)
+{
+	*format = (struct v4l2_mbus_framefmt) {
+		.width = ISP_WIDTH,
+		.height = pad == ISP_SINK ? ISP_SENSOR_HEIGHT : ISP_HEIGHT,
+		.code = pad == ISP_SINK ? MEDIA_BUS_FMT_SBGGR10_1X10 :
+					 MEDIA_BUS_FMT_UYVY8_2X8,
+		.field = V4L2_FIELD_NONE,
+		.colorspace = pad == ISP_SINK ? V4L2_COLORSPACE_RAW :
+					       V4L2_COLORSPACE_SRGB,
+		.ycbcr_enc = V4L2_YCBCR_ENC_601,
+		.quantization = V4L2_QUANTIZATION_FULL_RANGE,
+		.xfer_func = pad == ISP_SINK ? V4L2_XFER_FUNC_NONE :
+					      V4L2_XFER_FUNC_SRGB,
+	};
+}
+
+static int isp_init_state(struct v4l2_subdev *sd,
+			  struct v4l2_subdev_state *state)
+{
+	isp_fill_format(v4l2_subdev_state_get_format(state, ISP_SINK), ISP_SINK);
+	isp_fill_format(v4l2_subdev_state_get_format(state, ISP_SOURCE), ISP_SOURCE);
+	return 0;
+}
+
+static int isp_set_format(struct v4l2_subdev *sd,
+			  struct v4l2_subdev_state *state,
+			  struct v4l2_subdev_format *format)
+{
+	isp_fill_format(&format->format, format->pad);
+	*v4l2_subdev_state_get_format(state, format->pad) = format->format;
+	return 0;
+}
+
+static int isp_enum_code(struct v4l2_subdev *sd,
+			 struct v4l2_subdev_state *state,
+			 struct v4l2_subdev_mbus_code_enum *code)
+{
+	if (code->index)
+		return -EINVAL;
+	code->code = code->pad == ISP_SINK ? MEDIA_BUS_FMT_SBGGR10_1X10 :
+					    MEDIA_BUS_FMT_UYVY8_2X8;
+	return 0;
+}
+
+static int isp_enum_size(struct v4l2_subdev *sd,
+			 struct v4l2_subdev_state *state,
+			 struct v4l2_subdev_frame_size_enum *size)
+{
+	struct v4l2_mbus_framefmt format;
+
+	isp_fill_format(&format, size->pad);
+	if (size->index || size->code != format.code)
+		return -EINVAL;
+	size->min_width = format.width;
+	size->max_width = format.width;
+	size->min_height = format.height;
+	size->max_height = format.height;
+	return 0;
+}
+
+static int isp_get_selection(struct v4l2_subdev *sd,
+			     struct v4l2_subdev_state *state,
+			     struct v4l2_subdev_selection *selection)
+{
+	if (selection->pad != ISP_SINK)
+		return -EINVAL;
+
+	switch (selection->target) {
+	case V4L2_SEL_TGT_CROP:
+	case V4L2_SEL_TGT_CROP_DEFAULT:
+		selection->r = (struct v4l2_rect) {
+			.top = ISP_CROP_TOP,
+			.width = ISP_WIDTH,
+			.height = ISP_HEIGHT,
+		};
+		break;
+	case V4L2_SEL_TGT_CROP_BOUNDS:
+		selection->r = (struct v4l2_rect) {
+			.width = ISP_WIDTH,
+			.height = ISP_SENSOR_HEIGHT,
+		};
+		break;
+	default:
+		return -EINVAL;
+	}
+	return 0;
+}
+
+static int isp_enable_streams(struct v4l2_subdev *sd,
+			      struct v4l2_subdev_state *state,
+			      u32 pad, u64 streams_mask)
+{
+	struct gm_isp210 *isp = to_isp(sd);
+	struct v4l2_subdev_format format = {
+		.which = V4L2_SUBDEV_FORMAT_ACTIVE,
+		.pad = isp->sensor_pad,
+	};
+	unsigned int value;
+	int ret, stop_ret;
+
+	if (!isp->sensor)
+		return -ENOLINK;
+	ret = v4l2_subdev_call_state_active(isp->sensor, pad, get_fmt, &format);
+	if (ret)
+		return ret;
+	if (format.format.width != ISP_WIDTH ||
+	    format.format.height != ISP_SENSOR_HEIGHT ||
+	    format.format.code != MEDIA_BUS_FMT_SBGGR10_1X10)
+		return dev_err_probe(sd->dev, -EINVAL, "unsupported sensor format\n");
+
+	ret = pm_runtime_resume_and_get(sd->dev);
+	if (ret < 0)
+		return ret;
+	ret = regmap_write(isp->regs, ISP_RESET,
+			   ISP_SW_RESET | FIELD_PREP(ISP_RESET_DELAY, 15));
+	if (ret)
+		goto suspend;
+	ret = regmap_read_poll_timeout(isp->regs, ISP_RESET, value,
+				       !(value & ISP_SW_RESET), 10, 100000);
+	if (ret)
+		goto suspend;
+	ret = regmap_update_bits(isp->regs, ISP_INTERRUPT_MASK,
+				 ISP_INTERRUPTS, ISP_INTERRUPTS);
+	if (ret)
+		goto suspend;
+	ret = regmap_write(isp->regs, ISP_FUNCTION, 0);
+	if (ret)
+		goto suspend;
+	ret = regmap_multi_reg_write(isp->regs, isp_fixed_setup,
+				     ARRAY_SIZE(isp_fixed_setup));
+	if (ret)
+		goto suspend;
+	ret = regmap_update_bits(isp->regs, ISP_PRECISION, ISP_BLACK_PRECISION,
+				 FIELD_PREP(ISP_BLACK_PRECISION, 2));
+	if (ret)
+		goto suspend;
+	ret = v4l2_subdev_enable_streams(isp->sensor, isp->sensor_pad, BIT_ULL(0));
+	if (ret)
+		goto suspend;
+	ret = regmap_write(isp->regs, ISP_FUNCTION, ISP_CAPTURE);
+	if (ret) {
+		stop_ret = v4l2_subdev_disable_streams(isp->sensor, isp->sensor_pad,
+						       BIT_ULL(0));
+		if (stop_ret)
+			dev_err(sd->dev, "sensor startup cleanup failed: %d\n",
+				stop_ret);
+		goto suspend;
+	}
+	isp->streaming = true;
+	return 0;
+
+suspend:
+	dev_err(sd->dev, "stream startup failed: %d\n", ret);
+	pm_runtime_put_sync_suspend(sd->dev);
+	return ret;
+}
+
+static int isp_disable_streams(struct v4l2_subdev *sd,
+			       struct v4l2_subdev_state *state,
+			       u32 pad, u64 streams_mask)
+{
+	struct gm_isp210 *isp = to_isp(sd);
+	int ret, sensor_ret, pm_ret;
+
+	ret = regmap_write(isp->regs, ISP_FUNCTION, 0);
+	sensor_ret = v4l2_subdev_disable_streams(isp->sensor, isp->sensor_pad,
+						 BIT_ULL(0));
+	if (sensor_ret)
+		dev_err(sd->dev, "sensor stop failed: %d\n", sensor_ret);
+	isp->streaming = false;
+	pm_ret = pm_runtime_put_sync_suspend(sd->dev);
+	if (!ret)
+		ret = sensor_ret;
+	if (!ret && pm_ret < 0)
+		ret = pm_ret;
+	if (ret)
+		dev_err(sd->dev, "stream stop failed: %d\n", ret);
+	return ret;
+}
+
+static const struct v4l2_subdev_video_ops isp_video_ops = {
+	.s_stream = v4l2_subdev_s_stream_helper,
+};
+
+static const struct v4l2_subdev_pad_ops isp_pad_ops = {
+	.enum_mbus_code = isp_enum_code,
+	.enum_frame_size = isp_enum_size,
+	.get_fmt = v4l2_subdev_get_fmt,
+	.set_fmt = isp_set_format,
+	.get_selection = isp_get_selection,
+	.enable_streams = isp_enable_streams,
+	.disable_streams = isp_disable_streams,
+};
+
+static const struct v4l2_subdev_ops isp_ops = {
+	.video = &isp_video_ops,
+	.pad = &isp_pad_ops,
+};
+
+static const struct v4l2_subdev_internal_ops isp_internal_ops = {
+	.init_state = isp_init_state,
+};
+
+static const struct media_entity_operations isp_entity_ops = {
+	.link_validate = v4l2_subdev_link_validate,
+};
+
+static int isp_bound(struct v4l2_async_notifier *notifier,
+		     struct v4l2_subdev *sensor,
+		      struct v4l2_async_connection *connection)
+{
+	struct gm_isp210 *isp = container_of(notifier, struct gm_isp210, notifier);
+	int pad, ret;
+
+	pad = media_entity_get_fwnode_pad(&sensor->entity,
+					  connection->match.fwnode,
+					 MEDIA_PAD_FL_SOURCE);
+	if (pad < 0)
+		return dev_err_probe(isp->sd.dev, pad, "missing sensor source pad\n");
+	ret = media_create_pad_link(&sensor->entity, pad, &isp->sd.entity,
+				    ISP_SINK, MEDIA_LNK_FL_ENABLED |
+				    MEDIA_LNK_FL_IMMUTABLE);
+	if (ret)
+		return dev_err_probe(isp->sd.dev, ret, "sensor link failed\n");
+	isp->sensor_pad = pad;
+	isp->sensor = sensor;
+	return 0;
+}
+
+static void isp_unbind(struct v4l2_async_notifier *notifier,
+		       struct v4l2_subdev *sensor,
+			struct v4l2_async_connection *connection)
+{
+	struct gm_isp210 *isp = container_of(notifier, struct gm_isp210, notifier);
+	struct v4l2_subdev_state *state;
+	int ret;
+
+	if (isp->streaming) {
+		ret = v4l2_subdev_disable_streams(&isp->sd, ISP_SOURCE, BIT_ULL(0));
+		if (ret)
+			dev_err(isp->sd.dev, "unbind stop failed: %d\n", ret);
+	}
+	state = v4l2_subdev_lock_and_get_active_state(&isp->sd);
+	isp->sensor = NULL;
+	v4l2_subdev_unlock_state(state);
+}
+
+static const struct v4l2_async_notifier_operations isp_async_ops = {
+	.bound = isp_bound,
+	.unbind = isp_unbind,
+};
+
+static int isp_resume(struct device *dev)
+{
+	struct gm_isp210 *isp = to_isp(dev_get_drvdata(dev));
+	int ret, power_ret;
+
+	ret = regmap_update_bits(isp->pmu, PMU_POWER, PMU_ISP_OFF, 0);
+	if (ret)
+		return ret;
+	ret = clk_prepare_enable(isp->clk);
+	if (!ret)
+		return 0;
+	power_ret = regmap_update_bits(isp->pmu, PMU_POWER,
+				       PMU_ISP_OFF, PMU_ISP_OFF);
+	if (power_ret)
+		dev_err(dev, "power cleanup failed: %d\n", power_ret);
+	return ret;
+}
+
+static int isp_suspend(struct device *dev)
+{
+	struct gm_isp210 *isp = to_isp(dev_get_drvdata(dev));
+	int ret;
+
+	ret = regmap_update_bits(isp->pmu, PMU_POWER, PMU_ISP_OFF, PMU_ISP_OFF);
+	if (ret)
+		return ret;
+	clk_disable_unprepare(isp->clk);
+	return 0;
+}
+
+static int isp_probe(struct platform_device *pdev)
+{
+	static const struct regmap_config regmap_config = {
+		.reg_bits = 32,
+		.val_bits = 32,
+		.reg_stride = 4,
+		.max_register = 0x7ffc,
+	};
+	struct device *dev = &pdev->dev;
+	struct v4l2_async_connection *connection;
+	struct fwnode_handle *endpoint;
+	struct gm_isp210 *isp;
+	void __iomem *base;
+	int ret;
+
+	isp = devm_kzalloc(dev, sizeof(*isp), GFP_KERNEL);
+	if (!isp)
+		return -ENOMEM;
+	base = devm_platform_ioremap_resource(pdev, 0);
+	if (IS_ERR(base))
+		return PTR_ERR(base);
+	isp->regs = devm_regmap_init_mmio(dev, base, &regmap_config);
+	if (IS_ERR(isp->regs))
+		return dev_err_probe(dev, PTR_ERR(isp->regs), "register map failed\n");
+	isp->pmu = syscon_regmap_lookup_by_phandle(dev->of_node, "grainmedia,pmu");
+	if (IS_ERR(isp->pmu))
+		return dev_err_probe(dev, PTR_ERR(isp->pmu), "missing PMU\n");
+	isp->clk = devm_clk_get(dev, NULL);
+	if (IS_ERR(isp->clk))
+		return dev_err_probe(dev, PTR_ERR(isp->clk), "missing ISP clock\n");
+
+	v4l2_subdev_init(&isp->sd, &isp_ops);
+	isp->sd.internal_ops = &isp_internal_ops;
+	isp->sd.dev = dev;
+	isp->sd.owner = THIS_MODULE;
+	isp->sd.flags = V4L2_SUBDEV_FL_HAS_DEVNODE;
+	strscpy(isp->sd.name, "gm-isp210", sizeof(isp->sd.name));
+	isp->sd.entity.function = MEDIA_ENT_F_PROC_VIDEO_ISP;
+	isp->sd.entity.ops = &isp_entity_ops;
+	isp->pads[ISP_SINK].flags = MEDIA_PAD_FL_SINK;
+	isp->pads[ISP_SOURCE].flags = MEDIA_PAD_FL_SOURCE;
+	ret = media_entity_pads_init(&isp->sd.entity, ARRAY_SIZE(isp->pads),
+				     isp->pads);
+	if (ret)
+		return ret;
+	mutex_init(&isp->lock);
+	isp->sd.state_lock = &isp->lock;
+	ret = v4l2_subdev_init_finalize(&isp->sd);
+	if (ret)
+		goto cleanup_entity;
+	platform_set_drvdata(pdev, &isp->sd);
+	pm_runtime_enable(dev);
+
+	v4l2_async_subdev_nf_init(&isp->notifier, &isp->sd);
+	isp->notifier.ops = &isp_async_ops;
+	endpoint = fwnode_graph_get_endpoint_by_id(dev_fwnode(dev), ISP_SINK, 0, 0);
+	if (!endpoint) {
+		ret = dev_err_probe(dev, -EINVAL, "missing sensor endpoint\n");
+		goto cleanup_notifier;
+	}
+	connection = v4l2_async_nf_add_fwnode_remote(&isp->notifier, endpoint,
+						     struct v4l2_async_connection);
+	fwnode_handle_put(endpoint);
+	if (IS_ERR(connection)) {
+		ret = dev_err_probe(dev, PTR_ERR(connection), "sensor match failed\n");
+		goto cleanup_notifier;
+	}
+	ret = v4l2_async_nf_register(&isp->notifier);
+	if (ret)
+		goto cleanup_notifier;
+	ret = v4l2_async_register_subdev(&isp->sd);
+	if (!ret)
+		return 0;
+	v4l2_async_nf_unregister(&isp->notifier);
+cleanup_notifier:
+	v4l2_async_nf_cleanup(&isp->notifier);
+	pm_runtime_disable(dev);
+	v4l2_subdev_cleanup(&isp->sd);
+cleanup_entity:
+	mutex_destroy(&isp->lock);
+	media_entity_cleanup(&isp->sd.entity);
+	return ret;
+}
+
+static void isp_remove(struct platform_device *pdev)
+{
+	struct v4l2_subdev *sd = platform_get_drvdata(pdev);
+	struct gm_isp210 *isp = to_isp(sd);
+	int ret;
+
+	if (isp->streaming) {
+		ret = v4l2_subdev_disable_streams(sd, ISP_SOURCE, BIT_ULL(0));
+		if (ret)
+			dev_err(sd->dev, "remove stop failed: %d\n", ret);
+	}
+	v4l2_async_unregister_subdev(sd);
+	v4l2_async_nf_unregister(&isp->notifier);
+	v4l2_async_nf_cleanup(&isp->notifier);
+	pm_runtime_disable(sd->dev);
+	v4l2_subdev_cleanup(sd);
+	media_entity_cleanup(&sd->entity);
+	mutex_destroy(&isp->lock);
+}
+
+static const struct dev_pm_ops isp_pm_ops = {
+	RUNTIME_PM_OPS(isp_suspend, isp_resume, NULL)
+};
+
+static const struct of_device_id isp_of_match[] = {
+	{ .compatible = "grainmedia,gm8126-isp210" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, isp_of_match);
+
+static struct platform_driver isp_driver = {
+	.probe = isp_probe,
+	.remove = isp_remove,
+	.driver = {
+		.name = "gm-isp210",
+		.of_match_table = isp_of_match,
+		.pm = pm_ptr(&isp_pm_ops),
+	},
+};
+module_platform_driver(isp_driver);
+
+MODULE_DESCRIPTION("Grain Media GM8126 ISP210");
+MODULE_LICENSE("GPL");

@@ -66,3 +66,20 @@ validation venv after the test runner reported it missing.
 Only the ISP AHB gate is added: PMU `+0x38[21]`, active-high disable,
 GM8126 rev 0.4 4.4.2.10 (PDF p117). No capture gate is registered:
 unused-clock shutdown must not break the direct-OV7725 reference board.
+
+The fixed ISP register sequence follows the ordered Stage 1 checklist,
+not proprietary code: geometry, gains, black offsets and both matrices
+are independently present in the real day dump and documented in Ch. 20
+(20.4.2.6/8-20/31-46/52, PDF pp604-624). Reset/delay comes from
+20.4.2.3 (PDF p602); only documented interrupt-mask bits from
+20.4.2.127 (PDF pp659-661) are changed. Statistics, command DMA, image
+DTO and DFS remain disabled; no ISP DMA buffers or LUTs are allocated.
+Runtime PM owns ISP power `+0x0c[12]` and the ISP clock reference.
+Its own async notifier links the raw sensor sink; capture remains the
+eventual media-device/frame-buffer owner. A temporary M1 root bridge
+will register the ISP graph without mapping or loading capture.
+
+The stock size-info word `+0x3d0=0x02cf04ff` encodes 1279/719 despite
+the datasheet's width/height prose; `+0x3d4=0x02d00500` is 1280/720.
+M1 must compare actual readbacks, not incorrectly require `+0x3d0`
+to equal the programmed source-size register.
