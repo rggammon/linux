@@ -4,7 +4,7 @@ Work started 2026-12-23. Kernel edits, builds and commits are on
 geoduck-tools; hardware tests run from the laptop with `bbt.py`.
 Milestones are ordered: M1 sensor -> ISP counter/size without capture,
 M2 capture colour bars, M3 private real pictures, M4 private H.264.
-No milestone has passed yet.
+**M1 passed.** M2-M4 are not yet tested.
 
 ## Board facts added or changed
 
@@ -15,6 +15,8 @@ No milestone has passed yet.
   the internal ISP tap and bit alignment remain unmeasured.
 - Verified hardware-watchdog expiry and unattended stock recovery
   without any ISP/capture test or module installation.
+- Verified ISP counter/size with both pad options; retained stock option 1
+  because this test says nothing about CAP0_CLK delivery to capture.
 
 ## Pad-mux correction and sources
 
@@ -91,3 +93,30 @@ SD check, causing a serial-command timeout. Watchdog recovery then
 returned to stock with serial/ping/HTTP confirmed. BBT now probes the
 known RAM baud first; a focused regression covers this ordering.
 M1 will be repeated before advancing to M2.
+
+## M1 result: PASS
+
+Private `~/camlogs/bbt-20261223-170558/`, kernel
+`7.3.9-g826eaad0d1d9`. The sensor and ISP async notifiers completed a
+two-pad ISP graph under a temporary root bridge. No capture module was
+loaded, no capture address mapped/accessed, and no ISP DMA was enabled.
+Both pad words were changed only within the documented input-bank masks;
+original stock option 1 was restored, with stream stop between options.
+
+| Pad option | Counter delta | Measured interval | Rate |
+| --- | --- | --- | --- |
+| 1, stock baseline | 320 | 10.640 s | 30.075 fps |
+| 2, all input-bank fields including strobe | 314 | 10.480 s | 29.961 fps |
+| 1, restored | 314 | 10.469 s | 29.991 fps |
+
+Every phase read `+0x3d0=0x02cf04ff`, `+0x3d4=0x02d00500` and
+`+0x00=0x80000000`. PMU began at `+0x54=0x55555500`,
+`+0x58=0x1c550000`, `+0x28=0x00a41000` (capture on internal source 2).
+The ISP works with either pad choice; no claim about capture-clock
+availability with Bayer mux 2 follows. Keep stock option 1 for M2.
+
+All three start/stops and module cleanup completed. The hardware watchdog
+then returned to stock in 87.6 s, serial/ping/HTTP passed, and the complete
+BBT cycle passed in 276.0 s. Nine host regressions pass. W=1 builds,
+strict checkpatch and the new ISP binding/example checks are clean.
+Full DT validation retains inherited SoC diagnostics, none for the ISP.
