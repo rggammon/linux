@@ -132,7 +132,7 @@
 		reg = <0x30>;
 		clocks = <&sensor_clk>;
 		pinctrl-names = "default";
-		pinctrl-0 = <&sensor_bayer_pins>;
+		pinctrl-0 = <&sensor_input_pins>;
 
 		port {
 			ov9710_out: endpoint {
@@ -156,10 +156,11 @@
 		pinctrl-single,bits = <0x1c 0x00015000 0x0003fe00>;
 	};
 
-	sensor_bayer_pins: sensor-bayer-pins {
+	sensor_input_pins: sensor-input-pins {
+		/* Stock routes these pads through CAP0/CAP1, not Bayer mux 2. */
 		pinctrl-single,bits =
-			<0x10 0xaaaaa800 0xfffffc00>,
-			<0x14 0x00aa0000 0x00ff0000>;
+			<0x10 0x55555500 0xffffff00>,
+			<0x14 0x00550000 0x00ff0000>;
 	};
 };
 

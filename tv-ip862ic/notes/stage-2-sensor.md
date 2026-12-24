@@ -153,6 +153,10 @@ bank is selected as inputs, including unused bits; the endpoint is 10-bit.
 Actual image/bit alignment still needs Stage 3. **No SoC XCLK output pin
 is claimed or configured.** Final PMU `+0x58` read `0x1caa0000`.
 
+**Stage 3 correction:** those are historical Stage 2 settings, not the
+current baseline. Stock uses CAP0/CAP1 mux option 1; the board DTS and
+[ledger correction](tv-ip862ic-board-wiring.md#corrections) now reflect it.
+
 Cap0 stays disabled and its inherited direct-YUV pin state is removed on
 this board. Only the sensor output endpoint exists; ISP/capture links
 await Stage 3. UART, Ethernet, SPI NOR, SD, H.264, 128 MiB memory and the

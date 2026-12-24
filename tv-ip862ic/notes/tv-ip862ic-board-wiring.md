@@ -63,6 +63,7 @@ GPIO numbers are GPIO0 (`0x99400000`) pins unless stated.
 | **GPIO19** | Active-low peripheral control, target unknown (reset/HOLD not established). **Driving low hard-hangs the board.** Reserve it and preserve its mux; it remained input-high | verified hang and Stage 2 input-high; unknown target | [Boot-loop debugging](openipc-uboot-coexist/README.md); Stage 2 | dts (reserved) |
 | Pin mux | Board DTS writes PMU `+0x60` value `0x00015000` with **mask `0x0003fe00`**, configuring GPIO22/27/28/29 only. Preserve GPIO19 `[2:0]`, GPIO20 `[5:3]`, and GPIO6 at PMU `+0x50[11:10]`. Do not copy the wider stock `0x0003fe3f` mask or a whole-word write | verified fields/readback; LED/Reset operation verified, WPS physical operation unverified | GM8126 PMU fields; Stage 2; board DTS | dts |
 | Sensor clock | Independent sensor-board X1, modelled as 24 MHz; **not** SoC CMOS output. Independence tested; frequency corroborated by PLL/frame timing, not directly scoped | verified independence; inferred/corroborated frequency | Clock-off test below; FCC p4; GPL OV9712 reference; owner stock frame counts | dts |
+| Sensor pad mux | Stock uses option **1** (CAP0/CAP1): PMU `+0x54=0x55555500`, `+0x58[23:16]=0x55`. Board DTS now selects that baseline, including CAP0_FIELD; option 2 (Bayer) was not image-tested. Stock cap0 clock selector `+0x28[21:20]=0` needs CAP0_CLK. ISP counter comparison of both options is pending | observed stock; hardware comparison pending | [Stock PMU](ramboot-2026-12-20/pmu-sdc-stock.txt); GM8126 rev 0.4 4.4.2.7/15/16, PDF pp114,129-134; Stage 3 | dts |
 | Sensor reset / power-down | No wiring identified; stock initialization uses software reset. No reset/PWDN GPIO is invented | unknown wiring; observed software reset | Stock run trace; Stage 2; FCC photos | dts (left out) |
 | SD card detect | Sense differs between GM8126 boards; this DTS polls with `broken-cd` instead of assuming polarity | observed differences; verified polling/enumeration here | OpenIPC/ipctool#321; Stage 2 | dts |
 | Light sensor | SAR ADC (`ftsar_adc010` on stock), sampled about every 0.5 s; channel, scale, direction and thresholds not established | observed stock interface; unknown calibration | Stock firmware | builder |
@@ -153,6 +154,7 @@ These are background addresses/observations, not permission for raw probing.
   read 1 when released. Mechanical cause remains unconfirmed.
 - Console leads: check the joints.
 - Sensor-board close-ups: X1 marking, reset/PWDN wiring, IR LED switching.
+- Trace sensor PCLK/sync/data into the CAP0/CAP1 pad banks; option 1 is the stock baseline, but the internal ISP tap and bit alignment are not yet measured.
 - Continuity from GPIO19 and flash HOLD#/RESET#; do not test by driving low.
 - Pan strain: inspect cable routing through the pan axis; no PTZ move is authorized.
 
@@ -169,3 +171,4 @@ These are background addresses/observations, not permission for raw probing.
 | 2026-12-23 | GPIO19 called a reset, probably of the flash | Low-induced hang verified; target and reset-versus-HOLD function unconfirmed. Keep reserved/input-high; do not identify the target by driving it | Boot-loop evidence and Stage 2 / dts |
 | 2026-12-23 | PMU chip-ID abbreviation `0x812622` | Full observed register `0x81262210`; `0x812622` is the family field | Stock PMU / dts |
 | 2026-12-23 | Mixed photo/boot/API facts labelled verified without scope; peripheral checklist combined | Separate tested operations from observed part labels/API metadata and untested encoding/audio. GPIO29 polarity remains inferred; light/IR controls remain unknown | Stage 0/1/2 evidence / dts and builder |
+| 2026-12-23 | Stage 2 selected Bayer mux 2 at PMU `+0x54/+0x58`, leaving FIELD outside its mask | Restore stock CAP0/CAP1 mux 1, including FIELD: `+0x54` mask/value `0xffffff00/0x55555500`, `+0x58` mask/value `0x00ff0000/0x00550000`. Do not infer capture clock availability from sensor I2C | Stock PMU snapshot; datasheet pad/clock fields; Stage 3 comparison pending / dts |
