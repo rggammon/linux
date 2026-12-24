@@ -260,8 +260,10 @@ No existing commits were amended or rewritten.
 
 W=1 builds and strict checkpatch are clean for the new driver changes;
 the ISP binding/example passes `dt_binding_check`, and full checks of both
-DTBs retain inherited SoC diagnostics with none for the ISP. Nine BBT
-host regressions pass. Final QEMU checks include two 30-frame reference
+DTBs retain inherited SoC diagnostics with none for the ISP. Ten BBT
+host regressions pass, including a failed-test path that already consumed
+the reset and stock prompts: only after the RAM-baud probe fails does BBT
+solicit a fresh stock prompt. Final QEMU checks include two 30-frame reference
 OV7725 runs (zero gaps, about 30 fps) and an injected active-stream EOS:
 the reader exits with EIO and PMU capture clock is restored to source 2.
 This final EOS/disconnect path is emulation-tested, not camera-hot-unbind

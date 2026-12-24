@@ -277,11 +277,11 @@ class Camera:
                     print(f"Watchdog feeder stop unavailable: {error}", flush=True)
                 self.wait_watchdog(force_vendor=sd_error is not None)
             else:
-                # The failed test may have consumed the reset banner.
-                # Listen at stock baud; do not corrupt a healthy RAM shell
-                # by probing it at the wrong baud before the SD check.
-                self.shell.s.baudrate = 38400
-                self.read([STOCK], 180)
+                # A failed test may have consumed both reset and stock prompts.
+                # Probe stock only after the RAM-baud probe has failed.
+                out = self.probe(38400, 3)
+                if not STOCK.search(out):
+                    self.read([STOCK], 180)
                 self.state = "stock"
                 self.watchdog_pid = None
         # Recover an interrupted transfer or test before identifying the shell.

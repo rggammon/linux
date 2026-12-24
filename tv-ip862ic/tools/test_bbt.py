@@ -110,6 +110,30 @@ class RecoveryTests(unittest.TestCase):
         camera.shell.run.assert_called_once_with("kill -STOP 123", 5)
         camera.wait_watchdog.assert_called_once_with(force_vendor=False)
 
+    def test_watchdog_reset_already_consumed_by_failed_test(self):
+        camera = bbt.Camera.__new__(bbt.Camera)
+        camera.args = type("Args", (), {"camera_ip": "192.168.50.6"})()
+        camera.shell = unittest.mock.Mock()
+        camera.state = "openipc"
+        camera.watchdog_pid = 123
+        camera.probe = unittest.mock.Mock(side_effect=[b"", b"\n# "])
+        camera.read = unittest.mock.Mock()
+        camera.check_sd = unittest.mock.Mock()
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.status = 200
+        with patch("bbt.subprocess.run") as run, \
+                patch("bbt.urllib.request.build_opener") as opener:
+            run.return_value.returncode = 0
+            opener.return_value.open.return_value = response
+            camera.restore_stock()
+        self.assertEqual(camera.probe.call_args_list, [
+            unittest.mock.call(115200, 3), unittest.mock.call(38400, 3)])
+        camera.read.assert_not_called()
+        camera.check_sd.assert_not_called()
+        camera.shell.send.assert_not_called()
+        self.assertEqual(camera.state, "stock")
+        self.assertIsNone(camera.watchdog_pid)
+
     def test_watchdog_proof_does_not_run_test_or_install_modules(self):
         camera = bbt.Camera.__new__(bbt.Camera)
         camera.args = type("Args", (), {"watchdog": 25, "watchdog_expire": True})()
