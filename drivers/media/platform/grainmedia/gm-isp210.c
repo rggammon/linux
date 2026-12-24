@@ -24,9 +24,12 @@
 #define PMU_ISP_OFF		BIT(12)
 #define ISP_FUNCTION		0x000
 #define ISP_CAPTURE		BIT(31)
+#define ISP_GAMMA		BIT(5)
 #define ISP_RESET		0x008
 #define ISP_SW_RESET		BIT(28)
 #define ISP_RESET_DELAY		GENMASK(27, 24)
+#define ISP_GAMMA_CONTROL	0x018
+#define ISP_GAMMA_SINGLE_LUT	BIT(0)
 #define ISP_PRECISION		0x050
 #define ISP_BLACK_PRECISION	GENMASK(17, 16)
 #define ISP_INTERRUPT_MASK	0x3ec
@@ -65,7 +68,7 @@ static inline struct gm_isp210 *to_isp(struct v4l2_subdev *sd)
 
 /*
  * Geometry and fixed coefficients match the measured stock day registers.
- * LUT-dependent processing, statistics, image DMA and command DMA stay off.
+ * Only gamma is enabled after its three LUT banks have been initialized.
  */
 static const struct reg_sequence isp_fixed_setup[] = {
 	{ 0x00c, 0x00000000 },
@@ -98,6 +101,65 @@ static const struct reg_sequence isp_fixed_setup[] = {
 	{ 0x0ec, 0x01000100 },
 	{ ISP_TEST_PATTERN, 0 },
 };
+
+/*
+ * sRGB OETF sampled at i / 256, rounded to 10 bits. Interpolation at 12-bit
+ * input precision differs from the analytic curve by at most two output LSB.
+ */
+static const u16 isp_srgb[] = {
+	0, 51, 87, 113, 135, 153, 170, 185, 198, 211, 223, 235,
+	245, 256, 265, 275, 284, 292, 301, 309, 317, 324, 332, 339,
+	346, 353, 360, 366, 373, 379, 385, 392, 398, 403, 409, 415,
+	420, 426, 431, 436, 442, 447, 452, 457, 462, 467, 472, 476,
+	481, 486, 490, 495, 499, 504, 508, 512, 517, 521, 525, 529,
+	533, 537, 541, 545, 549, 553, 557, 561, 565, 569, 572, 576,
+	580, 584, 587, 591, 594, 598, 601, 605, 608, 612, 615, 619,
+	622, 625, 629, 632, 635, 639, 642, 645, 648, 652, 655, 658,
+	661, 664, 667, 670, 673, 676, 679, 682, 685, 688, 691, 694,
+	697, 700, 703, 706, 709, 711, 714, 717, 720, 723, 725, 728,
+	731, 734, 736, 739, 742, 744, 747, 750, 752, 755, 758, 760,
+	763, 765, 768, 770, 773, 775, 778, 781, 783, 786, 788, 790,
+	793, 795, 798, 800, 803, 805, 808, 810, 812, 815, 817, 819,
+	822, 824, 826, 829, 831, 833, 836, 838, 840, 843, 845, 847,
+	849, 852, 854, 856, 858, 860, 863, 865, 867, 869, 871, 874,
+	876, 878, 880, 882, 884, 886, 889, 891, 893, 895, 897, 899,
+	901, 903, 905, 907, 909, 911, 913, 915, 918, 920, 922, 924,
+	926, 928, 930, 932, 934, 936, 938, 939, 941, 943, 945, 947,
+	949, 951, 953, 955, 957, 959, 961, 963, 965, 966, 968, 970,
+	972, 974, 976, 978, 980, 981, 983, 985, 987, 989, 991, 993,
+	994, 996, 998, 1000, 1002, 1003, 1005, 1007, 1009, 1011, 1012, 1014,
+	1016, 1018, 1019, 1021, 1023,
+};
+
+static u32 isp_gamma_value(unsigned int input)
+{
+	unsigned int index = input / 16;
+	unsigned int fraction = input % 16;
+
+	return DIV_ROUND_CLOSEST(isp_srgb[index] * (16 - fraction) +
+				 isp_srgb[index + 1] * fraction, 16);
+}
+
+static int isp_load_gamma(struct gm_isp210 *isp)
+{
+	unsigned int bank, input, step, offset;
+	int ret;
+
+	for (bank = 0x1000; bank <= 0x5000; bank += 0x2000) {
+		for (input = 0, offset = 0; input < 4096; input += 2 * step) {
+			/* Two 10-bit entries per word; upper segments repeat entries. */
+			step = input < 2048 ? 1 : input < 3072 ? 2 : 4;
+			ret = regmap_write(isp->regs, bank + offset,
+					   isp_gamma_value(input) |
+					    isp_gamma_value(input + step) << 10);
+			if (ret)
+				return ret;
+			offset += 4;
+		}
+	}
+	return regmap_update_bits(isp->regs, ISP_GAMMA_CONTROL,
+				  ISP_GAMMA_SINGLE_LUT, 0);
+}
 
 static void isp_fill_format(struct v4l2_mbus_framefmt *format, u32 pad)
 {
@@ -271,10 +333,13 @@ static int isp_enable_streams(struct v4l2_subdev *sd,
 				 FIELD_PREP(ISP_BLACK_PRECISION, 2));
 	if (ret)
 		goto suspend;
+	ret = isp_load_gamma(isp);
+	if (ret)
+		goto suspend;
 	ret = v4l2_subdev_enable_streams(isp->sensor, isp->sensor_pad, BIT_ULL(0));
 	if (ret)
 		goto suspend;
-	ret = regmap_write(isp->regs, ISP_FUNCTION, ISP_CAPTURE);
+	ret = regmap_write(isp->regs, ISP_FUNCTION, ISP_CAPTURE | ISP_GAMMA);
 	if (!ret)
 		ret = isp_check_input(isp);
 	if (ret) {

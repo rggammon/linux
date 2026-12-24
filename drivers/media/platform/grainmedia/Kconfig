@@ -15,7 +15,7 @@ config VIDEO_GM_ISP210
 	  Fixed-mode raw Bayer to YCbCr processing on the GM8126 ISP210,
 	  with a 1280x800 sensor input and a centered 1280x720 output crop.
 	  A V4L2 subdevice graph links the sensor, ISP and capture unit.
-	  Optional image processing and all ISP DMA engines remain disabled.
+	  Fixed sRGB gamma is applied; all ISP DMA engines remain disabled.
 
 config VIDEO_GM_CAP020
 	tristate "Grain Media GM8126 video capture"

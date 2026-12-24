@@ -66,6 +66,22 @@ holding a dequeued buffer during the synchronous frame write, not proof
 of a driver-chain defect. A separate 300-frame log is still required.
 Step B was not needed. Stock recovery and the full BBT cycle passed.
 
+## Own gamma curve
+
+Gamma is independently generated from the standard sRGB OETF:
+`12.92*x` up to `x=0.0031308`, otherwise
+`1.055*x^(1/2.4)-0.055`. Store 257 rounded 10-bit knots at `x=i/256`;
+integer linear interpolation covers the 12-bit input. Exhaustive comparison
+at all 4096 input values bounds the approximation error to two 10-bit LSB.
+The curve is monotonic, starts at zero and ends at 1023. No stock/vendor
+gamma values or LUT readbacks were used.
+
+GM8126 rev 0.4 20.4.2.151-158 (PDF pp671-674) defines two 10-bit
+entries per word, with input steps 1 below 2048, 2 below 3072 and 4
+thereafter: 1408 words per bank. All three banks (R `0x1000`,
+G `0x3000`, B `0x5000`) are populated before enabling gamma bit 5.
+CMI/single-LUT mode remains off. Hardware image acceptance follows.
+
 ## Pad-mux correction and sources
 
 The real [stock PMU snapshot](ramboot-2026-12-20/pmu-sdc-stock.txt) has
