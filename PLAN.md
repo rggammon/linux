@@ -38,7 +38,7 @@ Three roles. They can be on one machine.
 
 | Role | What | Current choice |
 |---|---|---|
-| Lab host | USB-serial to camera console, TFTP server, chat runs here | `blobfish` laptop (`ssh sumo-host`), Debian 13, 192.168.50.217 wired (.63 Wi-Fi); 2 cores/3 GB, so don't build kernels here |
+| Lab host | USB-serial to camera console, TFTP server, chat runs here | Local `blobfish` laptop: run serial, `/srv/tftp` and `bbt.py` directly. `sumo-host` is only a Windows-PC alias; never SSH to it or from geoduck-tools back to this laptop. Initiate the only needed SSH (`geoduck-tools-ryan`) and file transfers here. Debian 13, 192.168.50.217 wired (.63 Wi-Fi); 2 cores/3 GB, so don't build kernels here |
 | Build host | Cross toolchain, kernel tree | geoduck-tools LXC (`ssh geoduck-tools-ryan`; it has `gh` auth for pushing) |
 | Camera | 192.168.50.6, console on its serial header | on the bench, cabled to blobfish |
 
