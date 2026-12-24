@@ -112,7 +112,7 @@ These are background addresses/observations, not permission for raw probing.
 | Watchdog | IRQ16, rising-edge description. `/dev/watchdog` with a 25-second timeout resets and autoboots back to stock unattended; serial shell, ping and HTTP 200 confirmed. No ISP/capture modules installed or test script run | observed IRQ; verified reset/recovery | SoC DTS; OpenIPC/linux#837; Stage 3 private `~/camlogs/bbt-20261223-164449/` | dts (inherited), builder |
 | Stock image path | 1280x800 BG raw into ISP, centered (0,40) 1280x720 crop. cap0 source 2 and disabled cap1 strongly support ISP -> cap0; hardware selector/frame test still needed | observed geometry/registers; inferred link | Stage 1 architecture/register map; stock dumps | - (Stage 3 handoff) |
 | Fixed ISP input | M1 receives approximately 30 fps with 1280x800 programmed input and (0,40)/1280x720 crop, fixed gains/matrices, optional processing and all ISP DMA off. `+0x3d0=0x02cf04ff` (last pixel/line), `+0x3d4=0x02d00500`; function word `0x80000000`. No capture driver was loaded or capture register accessed | verified ISP counter/size, not image quality or capture | Stage 3 `bbt-20261223-170558` | dts (ISP link), builder |
-| Initial capture DMA | Source 2, separate sync and CAP0_CLK complete 1280x720 packed frames of 1,843,200 bytes without a two-pixel reduction. First late-pattern word `0x21000000` produced uniform neutral black, not bars; image/link identity and chroma order remain unproven. Default capture source offset (56,5) differed from stock (0,0) and is corrected for the ISP route | verified buffer completion; bars failed, margin/image correctness unresolved | Stage 3 private `bbt-20261223-172618`; stock cap0 `+0x60=0`; datasheet 19.4.15, PDF p517 | dts (capture link), builder |
+| Capture DMA / M2 blocker | Source 2, separate sync, CAP0_CLK and stock zero offset complete 1280x720 packed frames of 1,843,200 bytes without a two-pixel reduction. DT patterns `0x21/0x2f/0x3f` remain essentially black. Source 1, with everything else unchanged, completes no frame in 5 s. Source-2 samples have 2 gaps/30 frames (28.076 fps); chroma order, ISP image handoff and visible geometry remain unproven | verified completion/source control; failed bars and cadence; M2 blocked | Stage 3 private `bbt-20261223-172618` and `173507`; stock cap0 `+0x60=0`; datasheet 19.4.15, PDF p517 | dts (capture link), builder |
 | Night-only byte | Sensor `0x7e` is `0x0b` in stock night, zero in day/Stage 2; unused by driver, function unconfirmed | observed values; unknown meaning | Stage 2 full readback; owner accepted fixed-day-mode completion | - |
 
 ## Needed before the PRs
@@ -158,6 +158,7 @@ These are background addresses/observations, not permission for raw probing.
 - Console leads: check the joints.
 - Sensor-board close-ups: X1 marking, reset/PWDN wiring, IR LED switching.
 - Trace sensor PCLK/sync/data into the CAP0/CAP1 pad banks; option 1 is the stock baseline, but the internal ISP tap and bit alignment are not yet measured.
+- If suitable test equipment is available, identify accessible sensor PCLK/H/V test points and their polarity/timing; no speculative GPIO drive or probing BME.
 - Continuity from GPIO19 and flash HOLD#/RESET#; do not test by driving low.
 - Pan strain: inspect cable routing through the pan axis; no PTZ move is authorized.
 

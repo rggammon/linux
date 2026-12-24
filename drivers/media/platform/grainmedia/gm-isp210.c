@@ -399,8 +399,11 @@ static void isp_unbind(struct v4l2_async_notifier *notifier,
 {
 	struct gm_isp210 *isp = container_of(notifier, struct gm_isp210, notifier);
 	struct v4l2_subdev_state *state;
+	struct v4l2_event event = { .type = V4L2_EVENT_EOS };
 	int ret;
 
+	/* The bridge must restore its clock before this sensor can stop. */
+	v4l2_subdev_notify(&isp->sd, V4L2_DEVICE_NOTIFY_EVENT, &event);
 	if (isp->streaming) {
 		ret = v4l2_subdev_disable_streams(&isp->sd, ISP_SOURCE, BIT_ULL(0));
 		if (ret)
@@ -547,8 +550,10 @@ static void isp_remove(struct platform_device *pdev)
 {
 	struct v4l2_subdev *sd = platform_get_drvdata(pdev);
 	struct gm_isp210 *isp = to_isp(sd);
+	struct v4l2_event event = { .type = V4L2_EVENT_EOS };
 	int ret;
 
+	v4l2_subdev_notify(sd, V4L2_DEVICE_NOTIFY_EVENT, &event);
 	if (isp->streaming) {
 		ret = v4l2_subdev_disable_streams(sd, ISP_SOURCE, BIT_ULL(0));
 		if (ret)

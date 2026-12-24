@@ -11272,6 +11272,13 @@ F:	drivers/gpio/gpiolib-cdev.c
 F:	include/uapi/linux/gpio.h
 F:	tools/gpio/
 
+GRAIN MEDIA GM8126 ISP210 DRIVER
+M:	Ryan Gammon <ryan@gamnation.net>
+L:	linux-media@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/media/grainmedia,gm8126-isp210.yaml
+F:	drivers/media/platform/grainmedia/gm-isp210.c
+
 GRETH 10/100/1G Ethernet MAC device driver
 M:	Andreas Larsson <andreas@gaisler.com>
 L:	netdev@vger.kernel.org

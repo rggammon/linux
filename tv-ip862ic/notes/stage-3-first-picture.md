@@ -4,7 +4,8 @@ Work started 2026-12-23. Kernel edits, builds and commits are on
 geoduck-tools; hardware tests run from the laptop with `bbt.py`.
 Milestones are ordered: M1 sensor -> ISP counter/size without capture,
 M2 capture colour bars, M3 private real pictures, M4 private H.264.
-**M1 passed.** M2-M4 are not yet tested.
+**M1 passed. M2 is blocked: frames complete, but late colour bars are black.**
+Stopped at the owner's M2 failure gate. M3/M4 were not attempted.
 
 ## Board facts added or changed
 
@@ -17,6 +18,9 @@ M2 capture colour bars, M3 private real pictures, M4 private H.264.
   without any ISP/capture test or module installation.
 - Verified ISP counter/size with both pad options; retained stock option 1
   because this test says nothing about CAP0_CLK delivery to capture.
+- Measured source-2-only full-size capture completion, source-1 timeout,
+  and failed late-pattern content after restoring stock source offset.
+  Chroma order, image fidelity and the actual ISP image handoff remain open.
 
 ## Pad-mux correction and sources
 
@@ -146,7 +150,8 @@ The standard ISP test-pattern control inserts vertical/horizontal bars
 before DT, the latest documented point (`+0x3f8[29:24]`), using only
 enable and pattern-type bits from 20.4.2.130, PDF pp662-663. Optional
 processing and ISP DMA stay disabled. M2 hardware and reference-OV7725
-QEMU acceptance are pending; no picture or chroma-order claim is made.
+Reference QEMU passes; hardware bar-content acceptance fails as recorded
+below. No real-picture or chroma-order claim is made.
 
 ### Initial M2 measurement: DMA completes, bars FAIL
 
@@ -175,3 +180,106 @@ CMA remains 24 MiB: total 24,576 KiB, free 24,316 KiB before the run
 and after queue/module cleanup. No CMA increase was made. Stock recovery
 and the BBT transport cycle passed (282.5 s), independently of the
 failed bar-content acceptance.
+
+### Bounded M2 controls and required stop
+
+Private `~/camlogs/bbt-20261223-173507/`, kernel
+`7.3.9-g040207f873d6`, restored stock source offset zero and compared:
+
+| Capture source | Late DT pattern word | Completed buffers | Content / rate |
+| --- | --- | --- | --- |
+| 2 (`0x8180`) | `0x21000000` | 30, each 1,843,200 bytes | Essentially black; 28.076 fps, 2 sequence gaps |
+| 2 (`0x8180`) | `0x2f000000` | 30, each 1,843,200 bytes | Essentially black; 28.076 fps, 2 sequence gaps |
+| 2 (`0x8180`) | `0x3f000000` | 30, each 1,843,200 bytes | Essentially black; 28.076 fps, 2 sequence gaps |
+| 1 (`0x4140`) | `0x2f000000` | **0**, bounded 5-second timeout | No completed frame; source 2 driver restored afterwards |
+
+The source-1 control was a private, SHA256-checked test module built from
+the committed capture source with **only** `CAP_ISP_SOURCE` changed;
+a source comparison verified this. It changes startup and per-frame
+selectors together, leaving geometry, clock and sync identical. No
+diagnostic knob or alternate driver is added to the production tree.
+Pattern variants were bounded writes only within the documented six-bit
+DT field while ISP/capture were already streaming under the watchdog.
+The ambiguous RGB sub-bit descriptions were not promoted to confirmed
+definitions; no experimental `0x2f/0x3f` value was added to the driver.
+
+All four cases read back:
+
+- PMU `+0x28=0x00841000`, `+0x38=0xf85fe2f3`,
+  `+0x54=0x55555500`, `+0x58=0x1c550000`,
+  `+0x7c=0x9c63300f`; ISP power word `+0x0c=0`.
+- CAP `+0x44=0x00080000`, `+0x50/+0x58/+0x68=0x02d00500`,
+  `+0x60/+0x64=0`, pitch `+0x21c=0x280` words, packed DMA `+0x204=1`.
+  Path source readback was `0x8180` or `0x4140` as selected.
+- ISP function `0x80000000`, sizes `0x02cf04ff/0x02d00500`,
+  status `+0x3e4=0x80070000`, state `+0x3f0/+0x3f4=0x203/1`;
+  pattern readback matched each attempted word. Every stream-on
+  independently verified input at about 30 fps before capture clock 0.
+
+More than 99.95% of sampled packed chroma/luma pairs in each saved
+full-size source-2 frame are `(128,0)`; the remainder differ by only a
+few LSB. Neither vertical nor horizontal bars are visible. Neutral
+chroma cannot settle U/V order, so the existing UYVY ABI remains
+provisional for this route. No recognizable real image, Bayer/orientation
+judgment, 300-frame/no-error run, 20-cycle run or H.264 file is claimed.
+
+**Two-pixel margin:** 1280-wide windows complete DMA without reducing
+the active width to 1278. This does not yet verify visible edge geometry
+or prove the margin irrelevant to valid ISP image content. The direct
+OV7725 width-minus-two workaround is unchanged.
+
+CMA again returned to 24,316 KiB free out of 24,576 KiB after buffers
+and modules were released. Concurrent encoder allocations were not
+measured. Stock watchdog recovery passed in 88.1 s; serial, ping and
+HTTP 200 passed; complete BBT transport/control cycle was 279.9 s.
+A BBT PASS here means the scripted measurements/recovery completed,
+**not** that the colour-bar milestone passed.
+
+The required M2 stop gate is reached after source, clock, sync and
+geometry checks. **No ISP image DMA, earlier pattern insertion, extra
+clock/sync experiments or architecture fallback was attempted.**
+Further diagnostics need the owner's decision. QEMU cannot resolve this
+failure because it does not enforce source selection or model ISP image
+register effects.
+
+### Final safety/validation follow-through
+
+The requested teardown audit found another clock hazard: async notifier
+teardown removes child sensors before the capture bridge. ISP unbind/remove
+now notifies capture synchronously with EOS before stopping its sensor.
+Capture first stops DMA/IRQs and restores its safe internal clock, then
+returns queued buffers with error. Hardware-stop state makes the later
+vb2 stream-off idempotent. This is a teardown fix, not another hardware
+routing experiment after the stop gate.
+
+The final strict aggregate-diff check prompted a dedicated ISP maintainer
+entry and a fuller Kconfig help paragraph. Binding and implementation
+checks are run separately: checkpatch warns when they are combined in one
+patch, so split the binding when preparing the eventual upstream series.
+No existing commits were amended or rewritten.
+
+W=1 builds and strict checkpatch are clean for the new driver changes;
+the ISP binding/example passes `dt_binding_check`, and full checks of both
+DTBs retain inherited SoC diagnostics with none for the ISP. Nine BBT
+host regressions pass. Final QEMU checks include two 30-frame reference
+OV7725 runs (zero gaps, about 30 fps) and an injected active-stream EOS:
+the reader exits with EIO and PMU capture clock is restored to source 2.
+This final EOS/disconnect path is emulation-tested, not camera-hot-unbind
+qualified; no further ISP/capture hardware tests were run after the stop.
+
+## Stage 4 (divinus) handoff
+
+Do not treat this as a usable camera/encoder source yet: **M2 blocks
+Stage 4**. The media graph and packed 1280x720/stride 2560 queue exist,
+but frames are essentially black and capture still shows two sequence
+gaps per 30-frame sample. Correct bars/chroma, recognizable sensor data,
+sustained cadence, repeated start/stop and a playable H.264 remain required.
+Discover video nodes by driver/card identity, not number: loading MCP200
+first gives it video0; these capture-only tests used video0 for capture.
+The capture export/import ioctls exist, but capture-to-MCP200 DMABUF
+interoperability, encoder memory budget and 10-second output are untested.
+Keep CMA at 24 MiB until concurrent needs are measured. Fixed sensor
+exposure/gain remain Stage 2 defaults; no 3A or tuning was added.
+Before any M3 attempt, ask the owner about lighting and camera view.
+All saved frames/PNG and raw logs stay in laptop `~/camlogs/`, not Git,
+the build host or upstream posts. The camera was returned to stock.

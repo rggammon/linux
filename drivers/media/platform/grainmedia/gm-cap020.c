@@ -114,6 +114,7 @@ struct cap_dev {
 	struct v4l2_mbus_framefmt input;
 	bool isp_input;
 	bool upstream_running;
+	bool streaming;
 	u32 path_source;
 	struct video_device vdev;
 	struct vb2_queue queue;
@@ -502,6 +503,7 @@ static int cap_start_streaming(struct vb2_queue *q, unsigned int count)
 	}
 	writel(MASK_USED, cap->base + CAP_MASK);
 	writel(CTRL_ENABLE | CTRL_BASE, cap->base + CAP_CTRL);
+	cap->streaming = true;
 	return 0;
 
 err_hardware:
@@ -535,6 +537,10 @@ static void cap_stop_streaming(struct vb2_queue *q)
 {
 	struct cap_dev *cap = vb2_get_drv_priv(q);
 
+	/* Disconnect can stop hardware before vb2's eventual stream-off. */
+	if (!cap->streaming)
+		return;
+	cap->streaming = false;
 	writel(0xffffffff, cap->base + CAP_MASK);
 	writel(CTRL_BASE, cap->base + CAP_CTRL);
 	synchronize_irq(platform_get_irq(to_platform_device(cap->dev), 0));
@@ -864,6 +870,23 @@ static const struct v4l2_async_notifier_operations cap_async_ops = {
 	.unbind = cap_unbind,
 };
 
+static void cap_notify(struct v4l2_subdev *sd, unsigned int notification, void *arg)
+{
+	struct cap_dev *cap = container_of(sd->v4l2_dev, struct cap_dev, v4l2);
+	struct v4l2_event *event = arg;
+
+	if (notification != V4L2_DEVICE_NOTIFY_EVENT ||
+	    event->type != V4L2_EVENT_EOS || sd != cap->sensor)
+		return;
+	mutex_lock(&cap->lock);
+	if (cap->streaming) {
+		dev_warn(cap->dev, "upstream disconnected; stopping capture\n");
+		cap_stop_streaming(&cap->queue);
+		vb2_queue_error(&cap->queue);
+	}
+	mutex_unlock(&cap->lock);
+}
+
 static int cap_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -932,6 +955,7 @@ static int cap_probe(struct platform_device *pdev)
 	strscpy(cap->media.model, "GM8126 camera", sizeof(cap->media.model));
 	media_device_init(&cap->media);
 	cap->v4l2.mdev = &cap->media;
+	cap->v4l2.notify = cap_notify;
 	ret = media_device_register(&cap->media);
 	if (ret)
 		goto err_media_cleanup;
