@@ -109,7 +109,7 @@ These are background addresses/observations, not permission for raw probing.
 | MCP200 | `0x94000000` | observed address; verified probe | SoC DTS; Stage 2 | dts |
 | BME | `0x92d00000`; **do not read raw** | observed address; unsafe to probe | Datasheet/Stage 1; PLAN safety rule | - |
 | GPIO0 / PMU | `0x99400000` / `0x99000000` | verified readback | Stage 2 | dts (inherited controllers) |
-| Watchdog | IRQ16, rising-edge description | observed | SoC DTS; OpenIPC/linux#837 | dts (inherited) |
+| Watchdog | IRQ16, rising-edge description. `/dev/watchdog` with a 25-second timeout resets and autoboots back to stock unattended; serial shell, ping and HTTP 200 confirmed. No ISP/capture modules installed or test script run | observed IRQ; verified reset/recovery | SoC DTS; OpenIPC/linux#837; Stage 3 private `~/camlogs/bbt-20261223-164449/` | dts (inherited), builder |
 | Stock image path | 1280x800 BG raw into ISP, centered (0,40) 1280x720 crop. cap0 source 2 and disabled cap1 strongly support ISP -> cap0; hardware selector/frame test still needed | observed geometry/registers; inferred link | Stage 1 architecture/register map; stock dumps | - (Stage 3 handoff) |
 | Night-only byte | Sensor `0x7e` is `0x0b` in stock night, zero in day/Stage 2; unused by driver, function unconfirmed | observed values; unknown meaning | Stage 2 full readback; owner accepted fixed-day-mode completion | - |
 

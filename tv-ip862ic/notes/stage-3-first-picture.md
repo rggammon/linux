@@ -13,6 +13,8 @@ No milestone has passed yet.
   are in the [board ledger](tv-ip862ic-board-wiring.md).
 - Added sensor PCLK/sync/data continuity to the case-open checklist;
   the internal ISP tap and bit alignment remain unmeasured.
+- Verified hardware-watchdog expiry and unattended stock recovery
+  without any ISP/capture test or module installation.
 
 ## Pad-mux correction and sources
 
@@ -50,4 +52,17 @@ serial shell, ping and HTTP 200. This is not a software-reboot proof.
 Normal watchdog-protected runs also recover by expiry, leaving unsaved
 camera files disposable; serial output is flushed to the laptop.
 
-Hardware proof and targeted host-test results are pending.
+**PASS:** private `~/camlogs/bbt-20261223-164449/` records the hardware
+proof with kernel `7.3.9-g6b7ed08dc3a6`: feeder stopped, reset observed,
+stock shell in 88.0 seconds (includes stock boot), serial/ping/HTTP 200
+confirmed, complete build/boot/proof/stock cycle 230.5 seconds.
+The unattended path issued no reboot or U-Boot command after arming.
+Eight targeted host regression tests and shell syntax checks pass.
+Missing build-host pyserial was installed only in the private Stage 3
+validation venv after the test runner reported it missing.
+
+## M1 implementation sources
+
+Only the ISP AHB gate is added: PMU `+0x38[21]`, active-high disable,
+GM8126 rev 0.4 4.4.2.10 (PDF p117). No capture gate is registered:
+unused-clock shutdown must not break the direct-OV7725 reference board.
