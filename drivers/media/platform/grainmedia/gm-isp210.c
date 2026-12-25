@@ -382,7 +382,9 @@ static int isp_disable_streams(struct v4l2_subdev *sd,
 		ret = pm_ret;
 	if (ret)
 		dev_err(sd->dev, "stream stop failed: %d\n", ret);
-	return ret;
+
+	/* An error would keep the stream marked as enabled and block a restart. */
+	return 0;
 }
 
 static const struct v4l2_subdev_video_ops isp_video_ops = {
