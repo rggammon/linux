@@ -193,6 +193,73 @@ static u32 m2_level(struct m2_ctx *ctx)
 	return 51;
 }
 
+static u32 m2_primaries(u32 colorspace)
+{
+	switch (colorspace) {
+	case V4L2_COLORSPACE_REC709:
+	case V4L2_COLORSPACE_SRGB:
+	case V4L2_COLORSPACE_JPEG:
+		return 1;
+	case V4L2_COLORSPACE_470_SYSTEM_M:
+		return 4;
+	case V4L2_COLORSPACE_470_SYSTEM_BG:
+		return 5;
+	case V4L2_COLORSPACE_SMPTE170M:
+		return 6;
+	case V4L2_COLORSPACE_SMPTE240M:
+		return 7;
+	case V4L2_COLORSPACE_BT2020:
+		return 9;
+	case V4L2_COLORSPACE_DCI_P3:
+		return 11;
+	default:
+		return 2; /* H.264 unspecified, e.g. Adobe RGB primaries. */
+	}
+}
+
+static u32 m2_transfer(u32 transfer)
+{
+	switch (transfer) {
+	case V4L2_XFER_FUNC_709:
+		return 1;
+	case V4L2_XFER_FUNC_OPRGB:
+		return 4;
+	case V4L2_XFER_FUNC_SMPTE240M:
+		return 7;
+	case V4L2_XFER_FUNC_NONE:
+		return 8;
+	case V4L2_XFER_FUNC_SRGB:
+		return 13;
+	case V4L2_XFER_FUNC_SMPTE2084:
+		return 16;
+	case V4L2_XFER_FUNC_DCI_P3:
+		return 17;
+	default:
+		return 2;
+	}
+}
+
+static u32 m2_matrix(u32 encoding)
+{
+	switch (encoding) {
+	case V4L2_YCBCR_ENC_709:
+	case V4L2_YCBCR_ENC_XV709:
+		return 1;
+	case V4L2_YCBCR_ENC_601:
+	case V4L2_YCBCR_ENC_XV601:
+	case 5: /* Legacy userspace sYCC alias for 601. */
+		return 6;
+	case V4L2_YCBCR_ENC_SMPTE240M:
+		return 7;
+	case V4L2_YCBCR_ENC_BT2020:
+		return 9;
+	case V4L2_YCBCR_ENC_BT2020_CONST_LUM:
+		return 10;
+	default:
+		return 2;
+	}
+}
+
 static void m2_sps_pps(struct m2_ctx *ctx)
 {
 	struct m2_dev *m2 = ctx->m2;
@@ -217,7 +284,13 @@ static void m2_sps_pps(struct m2_ctx *ctx)
 	put_u(m2, 1, 1);		/* VUI: timing, no reordering */
 	put_u(m2, 1, 0);		/* aspect_ratio_info */
 	put_u(m2, 1, 0);		/* overscan_info */
-	put_u(m2, 1, 0);		/* video_signal_type */
+	put_u(m2, 1, 1);		/* video_signal_type */
+	put_u(m2, 3, 5);		/* unspecified video format */
+	put_u(m2, 1, ctx->fmt[M2_SRC].quantization == V4L2_QUANTIZATION_FULL_RANGE);
+	put_u(m2, 1, 1);		/* colour_description_present */
+	put_u(m2, 8, m2_primaries(ctx->fmt[M2_SRC].colorspace));
+	put_u(m2, 8, m2_transfer(ctx->fmt[M2_SRC].xfer_func));
+	put_u(m2, 8, m2_matrix(ctx->fmt[M2_SRC].ycbcr_enc));
 	put_u(m2, 1, 0);		/* chroma_loc_info */
 	put_u(m2, 1, 1);		/* timing_info */
 	put_u(m2, 32, ctx->interval.numerator);
@@ -715,6 +788,16 @@ static void m2_fill_fmt(struct v4l2_pix_format *p, bool src)
 		p->pixelformat = V4L2_PIX_FMT_UYVY;
 		p->bytesperline = p->width * 2;
 		p->sizeimage = p->bytesperline * p->height;
+		if (p->colorspace == V4L2_COLORSPACE_DEFAULT)
+			p->colorspace = V4L2_COLORSPACE_SMPTE170M;
+		if (p->xfer_func == V4L2_XFER_FUNC_DEFAULT)
+			p->xfer_func = V4L2_MAP_XFER_FUNC_DEFAULT(p->colorspace);
+		if (p->ycbcr_enc == V4L2_YCBCR_ENC_DEFAULT)
+			p->ycbcr_enc = V4L2_MAP_YCBCR_ENC_DEFAULT(p->colorspace);
+		if (p->quantization == V4L2_QUANTIZATION_DEFAULT)
+			p->quantization = V4L2_MAP_QUANTIZATION_DEFAULT(false,
+									p->colorspace,
+									p->ycbcr_enc);
 	} else {
 		p->pixelformat = V4L2_PIX_FMT_H264;
 		p->bytesperline = 0;
@@ -724,6 +807,15 @@ static void m2_fill_fmt(struct v4l2_pix_format *p, bool src)
 		 */
 		p->sizeimage = p->width * p->height / 256 * 800 + 4096;
 	}
+}
+
+static void m2_copy_colour(struct v4l2_pix_format *dst,
+			   const struct v4l2_pix_format *src)
+{
+	dst->colorspace = src->colorspace;
+	dst->ycbcr_enc = src->ycbcr_enc;
+	dst->quantization = src->quantization;
+	dst->xfer_func = src->xfer_func;
 }
 
 static int m2_g_fmt(struct file *file, void *priv, struct v4l2_format *f)
@@ -737,10 +829,15 @@ static int m2_try_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	struct m2_ctx *ctx = file_to_ctx(file);
 	const bool src = V4L2_TYPE_IS_OUTPUT(f->type);
 
+	if (src && (f->fmt.pix.colorspace > V4L2_COLORSPACE_DCI_P3 ||
+		    f->fmt.pix.xfer_func > V4L2_XFER_FUNC_SMPTE2084 ||
+		    f->fmt.pix.ycbcr_enc > V4L2_YCBCR_ENC_SMPTE240M ||
+		    f->fmt.pix.quantization > V4L2_QUANTIZATION_LIM_RANGE))
+		return -EINVAL;
 	if (!src) {		/* the coded size is the source's */
 		f->fmt.pix.width = ctx->fmt[M2_SRC].width;
 		f->fmt.pix.height = ctx->fmt[M2_SRC].height;
-		f->fmt.pix.colorspace = ctx->fmt[M2_SRC].colorspace;
+		m2_copy_colour(&f->fmt.pix, &ctx->fmt[M2_SRC]);
 	}
 	m2_fill_fmt(&f->fmt.pix, src);
 	return 0;
@@ -750,6 +847,7 @@ static int m2_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 {
 	struct m2_ctx *ctx = file_to_ctx(file);
 	struct v4l2_pix_format *dst = &ctx->fmt[M2_DST];
+	int ret;
 
 	if (vb2_is_busy(v4l2_m2m_get_vq(ctx->fh.m2m_ctx, f->type)))
 		return -EBUSY;
@@ -757,12 +855,14 @@ static int m2_s_fmt(struct file *file, void *priv, struct v4l2_format *f)
 	    vb2_is_busy(v4l2_m2m_get_vq(ctx->fh.m2m_ctx,
 					V4L2_BUF_TYPE_VIDEO_CAPTURE)))
 		return -EBUSY;
-	m2_try_fmt(file, priv, f);
+	ret = m2_try_fmt(file, priv, f);
+	if (ret)
+		return ret;
 	*ctx_fmt(ctx, f->type) = f->fmt.pix;
 	if (V4L2_TYPE_IS_OUTPUT(f->type)) {
 		dst->width = f->fmt.pix.width;
 		dst->height = f->fmt.pix.height;
-		dst->colorspace = f->fmt.pix.colorspace;
+		m2_copy_colour(dst, &f->fmt.pix);
 		m2_fill_fmt(dst, false);
 	}
 	return 0;
@@ -920,8 +1020,7 @@ static int m2_open(struct file *file)
 	ctx->fmt[M2_SRC].height = ctx->fmt[M2_DST].height = 480;
 	m2_fill_fmt(&ctx->fmt[M2_SRC], true);
 	m2_fill_fmt(&ctx->fmt[M2_DST], false);
-	ctx->fmt[M2_SRC].colorspace = V4L2_COLORSPACE_SMPTE170M;
-	ctx->fmt[M2_DST].colorspace = V4L2_COLORSPACE_SMPTE170M;
+	m2_copy_colour(&ctx->fmt[M2_DST], &ctx->fmt[M2_SRC]);
 
 	v4l2_fh_init(&ctx->fh, &m2->vdev);
 	ret = m2_init_ctrls(ctx);
