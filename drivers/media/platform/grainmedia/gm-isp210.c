@@ -131,6 +131,7 @@ struct gm_isp210 {
 	int statistics_irq;
 	int misc_irq;
 	bool statistics_running;
+	bool statistics_irqs_enabled;
 	bool dma_safe;
 };
 
@@ -196,7 +197,13 @@ static void isp_statistics_work(struct work_struct *work)
 			ret = regmap_update_bits(isp->regs, ISP_FUNCTION, ISP_AEWB, 0);
 			if (ret)
 				dev_err(isp->sd.dev, "statistics shutdown failed: %d\n", ret);
-			WRITE_ONCE(isp->statistics_running, false);
+			ret = regmap_update_bits(isp->regs, ISP_INTERRUPT_MASK,
+						 ISP_AE_INTERRUPT | ISP_FRAME_START,
+						 ISP_AE_INTERRUPT | ISP_FRAME_START);
+			if (ret)
+				dev_err(isp->sd.dev, "statistics interrupt mask failed: %d\n", ret);
+			else
+				WRITE_ONCE(isp->statistics_running, false);
 			return;
 		}
 		for (bank = 0; bank < 2; bank++) {
@@ -362,14 +369,18 @@ static int isp_statistics_setup(struct gm_isp210 *isp)
 	if (!ret)
 		ret = regmap_write(isp->regs, ISP_INTERRUPT,
 				   ISP_AE_INTERRUPT | ISP_FRAME_START);
-	if (!ret)
-		ret = regmap_update_bits(isp->regs, ISP_INTERRUPT_MASK,
-					 ISP_AE_INTERRUPT | ISP_FRAME_START, 0);
 	if (ret)
 		return ret;
 	dma_wmb();
 	isp->dma_safe = false;
 	WRITE_ONCE(isp->statistics_running, true);
+	ret = regmap_update_bits(isp->regs, ISP_INTERRUPT_MASK,
+				 ISP_AE_INTERRUPT | ISP_FRAME_START, 0);
+	if (ret)
+		return ret;
+	enable_irq(isp->statistics_irq);
+	enable_irq(isp->misc_irq);
+	isp->statistics_irqs_enabled = true;
 	return 0;
 }
 
@@ -378,6 +389,11 @@ static int isp_statistics_stop(struct gm_isp210 *isp)
 	unsigned int function, status;
 	int ret, mask_ret;
 
+	if (isp->statistics_irqs_enabled) {
+		disable_irq(isp->statistics_irq);
+		disable_irq(isp->misc_irq);
+		isp->statistics_irqs_enabled = false;
+	}
 	WRITE_ONCE(isp->statistics_running, false);
 	ret = regmap_update_bits(isp->regs, ISP_FUNCTION, ISP_AEWB, 0);
 	mask_ret = regmap_update_bits(isp->regs, ISP_INTERRUPT_MASK,
@@ -1184,11 +1200,11 @@ static int isp_probe(struct platform_device *pdev)
 			goto free_statistics;
 		}
 		ret = devm_request_irq(dev, isp->statistics_irq, isp_statistics_irq,
-				       0, dev_name(dev), isp);
+				       IRQF_NO_AUTOEN, dev_name(dev), isp);
 		if (ret)
 			goto free_statistics;
 		ret = devm_request_irq(dev, isp->misc_irq, isp_statistics_irq,
-				       0, dev_name(dev), isp);
+				       IRQF_NO_AUTOEN, dev_name(dev), isp);
 		if (ret)
 			goto free_statistics;
 	}
