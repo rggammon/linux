@@ -134,7 +134,7 @@ struct gm_isp210 {
 	bool dma_safe;
 };
 
-static void isp_ae_process(struct gm_isp210 *isp, const u8 *data);
+static void isp_ae_process(struct gm_isp210 *isp, const u8 *data, u32 frame);
 
 static inline struct gm_isp210 *to_isp(struct v4l2_subdev *sd)
 {
@@ -224,7 +224,7 @@ static void isp_statistics_work(struct work_struct *work)
 				spin_unlock_irqrestore(&isp->statistics_lock, flags);
 				return;
 			}
-			isp_ae_process(isp, records);
+			isp_ae_process(isp, records, events[bank].counter & 0xffff);
 		}
 	}
 }
@@ -461,12 +461,11 @@ static int isp_ae_apply(struct gm_isp210 *isp, struct isp_ae_setting next)
 	return 0;
 }
 
-static void isp_ae_process(struct gm_isp210 *isp, const u8 *data)
+static void isp_ae_process(struct gm_isp210 *isp, const u8 *data, u32 frame)
 {
 	static const u32 targets[] = { 35, 44, 56, 70, 88, 111, 140 };
 	struct isp_ae_setting next;
 	u64 sum = 0;
-	u32 frame = get_unaligned_le32(data) & 0xffff;
 	u32 i, extremes = 0, target, error;
 	bool auto_exposure, auto_gain;
 	int ret;
