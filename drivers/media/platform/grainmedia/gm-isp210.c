@@ -42,6 +42,7 @@
 #define ISP_FRAME_END		BIT(18)
 #define ISP_AE_READY		GENMASK(7, 0)
 #define ISP_AE_BYTES		12292
+#define ISP_AE_RECORD_BYTES	(4 + 8 * 8 * 12)
 #define ISP_AWB_BYTES		98308
 #define ISP_GUARD_BYTES		128
 #define ISP_GUARD_VALUE		0xa5
@@ -289,7 +290,7 @@ static int isp_statistics_show(struct seq_file *file, void *unused)
 		   snapshot->event.ready, snapshot->bank, snapshot->source,
 		   snapshot->samples, snapshot->no_buffer_frames,
 		   snapshot->guard_errors, snapshot->dma_errors);
-	for (i = 0; i < ISP_AE_BYTES; i += 4)
+	for (i = 0; i < ISP_AE_RECORD_BYTES; i += 4)
 		seq_printf(file, "%02x%02x%02x%02x\n", snapshot->data[i],
 			   snapshot->data[i + 1], snapshot->data[i + 2],
 			   snapshot->data[i + 3]);

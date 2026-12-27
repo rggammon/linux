@@ -7,9 +7,10 @@ frame-rate changes are outside this stage.
 
 ## Board facts added or changed
 
-None yet. Register definitions below are documented or observed, not new
-camera-qualified facts. The [board ledger](tv-ip862ic-board-wiring.md)
-remains authoritative.
+- Added the measured 772-byte AE DMA footprint for the fixed 8x8
+  geometry: four header bytes and 64 row-major 12-byte records.
+  This does not yet qualify time association or all record fields.
+  The [board ledger](tv-ip862ic-board-wiring.md) remains authoritative.
 
 ## Step 1: debug-only statistics
 
@@ -43,8 +44,11 @@ The interrupt handler records timing, the ISP frame counter and ready
 banks. A worker checks all four buffers' guards, copies AE records,
 then clears only that bank's AE ready bits. Frame-start sampling counts
 frames with both AE banks occupied. The debug snapshot preserves the
-full raw AE allocation because QEMU's suggested 4-byte header plus
-12-byte row-major record layout is not yet confirmed on the camera.
+full raw AE allocation. The debug view now prints only the 772 active
+bytes: all 30 full dumps in the third camera run have their last changed
+byte at offset 771. QEMU's suggested 4-byte header plus 12-byte
+row-major record layout matches this extent and the bounded window
+comparisons; remaining record fields are not claimed.
 DMA status/access errors and guard corruption are explicit errors.
 
 Stop clears the shared statistics enable while the sensor still runs,
@@ -57,7 +61,7 @@ The failed-stop restart fix `3d74e50b3` remains intact.
 
 ## Camera comparison gate
 
-Pending. The scene is a steady lamp-lit scene; three levels must be
+Pending. The owner has reconfirmed a lit, steady scene; three levels must be
 created with manual gain/exposure, not lighting changes. Compare every
 unclipped window with the same area of captured UYVY:
 
@@ -70,6 +74,17 @@ unclipped window with the same area of captured UYVY:
 Leave the histogram disabled: its disputed `+0x2a8`/`+0x2ac` destination
 is not needed for this experiment. Try gamma bypass only if source
 selection does not resolve the tap.
+
+The first full comparison is not a pass: streaming-time raw reads and
+the large debugfs dump caused dequeuing of old capture buffers. Even
+deferring file writes did not remove the backlog. The corrected tester
+holds only the final three dequeued buffers, reads compact statistics
+without raw CPU access, stops streaming, then reads those held buffers.
+The compact dump fits the initial seq-file page, avoiding repeated
+full-dump generation during buffer growth. Earlier 95-361 ms negative
+IRQ-to-capture differences must not be presented as current-frame data.
+The owner reports room lights were off during earlier attempts and has
+now confirmed a ready lit scene with a bright/dark edge.
 
 ## Validation and remaining work
 
