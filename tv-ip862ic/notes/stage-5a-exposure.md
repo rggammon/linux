@@ -1,15 +1,18 @@
 # Stage 5a: automatic exposure and H.264 colour range
 
-Work started 2026-12-26. **Step 1 is in progress; automatic exposure is
-not implemented or qualified.** The owner must review the camera statistics
-comparison before Step 2. White balance, denoise, night mode, IR-cut and
-frame-rate changes are outside this stage.
+Work started 2026-12-26. **Step 1 measurements passed; stopped for owner
+review before Step 2. Automatic exposure is not implemented or qualified.**
+White balance, denoise, night mode, IR-cut and frame-rate changes are
+outside this stage.
 
 ## Board facts added or changed
 
-- Added the measured 772-byte AE DMA footprint for the fixed 8x8
-  geometry: four header bytes and 64 row-major 12-byte records.
-  This does not yet qualify time association or all record fields.
+- Added the measured 772-byte AE DMA footprint: little-endian frame
+  header plus 64 row-major 12-byte records, with 24-bit little-endian
+  Y sums at record bytes 0..2. Remaining record fields are unqualified.
+- Added camera-confirmed pre/post-gamma taps, crop-relative window
+  origin, current-frame association and guarded DMA/stop validation.
+- No GPIO, clock, physical wiring or white-balance conclusion changed.
   The [board ledger](tv-ip862ic-board-wiring.md) remains authoritative.
 
 ## Step 1: debug-only statistics
@@ -59,21 +62,92 @@ if neither drain nor reset proves DMA stopped. Allocations live with
 the ISP device, not with each stream, avoiding per-restart growth.
 The failed-stop restart fix `3d74e50b3` remains intact.
 
-## Camera comparison gate
+## Camera comparison gate: measured PASS, awaiting owner review
 
-Pending. The owner has reconfirmed a lit, steady scene; three levels must be
-created with manual gain/exposure, not lighting changes. Compare every
-unclipped window with the same area of captured UYVY:
+Private `~/camlogs/stage5a-measure-20261226-fifth/`, kernel
+`7.3.9-gb62faf5e971c`. A steady illuminated scene supplies three
+brightness levels using **gain 9 and exposure 80/400/821 lines**, with
+VBLANK 28 throughout. Gamma stays enabled. Six 90-frame runs compare
+source 0/1 at each exposure; a seventh 93-frame run steps exposure.
+Three paired frames per run give **21 raw frames/statistics pairs**.
+All 42 transferred files match their camera-side SHA256 values.
 
-- Source 1 directly versus post-gamma pixels.
-- Source 0 versus pixels transformed back through our own curve.
-- Crop-relative origin versus a 40-line sensor-relative shift.
-- IRQ timestamps, DMA frame header and ISP frame counter versus capture
-  timestamps, without assuming capture sequence equals ISP counter.
+The comparison examines all 64 windows at
+`(8 + column*158, 8 + row*88)`. A window containing Y=0 or Y>=254
+is excluded from the accuracy judgement, not silently averaged into it.
+At the middle/high levels all 64 windows are usable. Low-level usable
+counts vary slightly with sensor noise, as recorded below.
 
-Leave the histogram disabled: its disputed `+0x2a8`/`+0x2ac` destination
-is not needed for this experiment. Try gamma bypass only if source
-selection does not resolve the tap.
+Divide record bytes 0..2, interpreted as an unsigned little-endian
+24-bit sum, by **13,904 pixels**. For source 1, compare directly with
+the captured full-range Y. For source 0, reconstruct RGB from full-range
+UYVY/BT.601, undo our own sRGB curve on each component, then form linear
+BT.601 Y. The analytic inverse approximates our sampled/interpolated
+curve; the original forward interpolation has a two-10-bit-LSB bound.
+Inverting Y alone is not equivalent to inverting RGB: at exposure 821
+its mean error is 2.77 Y versus 0.34 for the component-wise comparison.
+Chroma subsampling, reconstruction and rounding limit inverse accuracy.
+
+Means below average the three paired frames; errors are in 8-bit Y
+units and are evaluated per usable window. Maximum is over all three
+frames' usable windows, not an error of the global mean.
+
+| Tap | Exposure | Captured frame mean Y | AE window mean | Usable windows, each frame | Mean absolute error | Maximum error | Wrong origin MAE |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| 0, before gamma | 80 | 52.66 | 10.57 | 39 / 43 / 45 | 0.775 | 0.920 | 2.04 |
+| 0, before gamma | 400 | 123.32 | 61.00 | 64 / 64 / 64 | 0.543 | 0.859 | 10.23 |
+| 0, before gamma | 821 | 170.74 | 121.70 | 64 / 64 / 64 | 0.338 | 0.737 | 18.86 |
+| 1, after gamma | 80 | 52.57 | 52.38 | 39 / 42 / 46 | 0.404 | 0.470 | 5.13 |
+| 1, after gamma | 400 | 123.12 | 123.21 | 64 / 64 / 64 | 0.324 | 0.428 | 11.87 |
+| 1, after gamma | 821 | 170.18 | 170.40 | 64 / 64 / 64 | 0.287 | 0.398 | 15.15 |
+
+**Gamma:** selector 0 is genuinely pre-gamma and 1 post-gamma;
+the measurements agree with the corresponding transformed/direct pixels
+at all three levels. No gamma bypass or source-2 test was needed.
+
+**Origin:** windows count from the **1280x720 ISP active crop**, not
+the full 1280x800 sensor image. The alternative sensor-relative
+interpretation subtracts 40 lines from each window's frame coordinate;
+it has the much larger errors in the last column. Out-of-frame windows
+are excluded from that alternative, independently of clipping.
+
+**Layout:** the frame header is little-endian u32, equal to the ISP
+counter's low 16 bits in every paired sample. The next 64 records are
+row-major, 12 bytes each. Bytes 0..2 are confirmed Y sums by the spatial
+comparison. Other count/threshold fields are not used or claimed.
+Full allocations remain necessary despite the compact active geometry.
+
+### Current-frame proof and setting delay
+
+All 21 statistics IRQ timestamps are **4.663..4.674 ms before their
+paired capture timestamps**. Every trio advances both header/counter
+and capture sequence by one, but their numerical values differ: the
+ISP runs during the startup clock proof before capture completes frames.
+No capture-sequence/ISP-counter equality is assumed. Capture intervals
+are **33.314..33.319 ms**, consistent with the existing 30.014-fps mode.
+
+During the final run exposure changes from 80 to 821 immediately before
+collecting the last three buffers:
+
+| Capture sequence | ISP/header | Raw frame mean Y | AE window mean Y |
+| ---: | ---: | ---: | ---: |
+| 93 | 124 | 52.81 | 52.61 |
+| 94 | 125 | 52.56 | 52.37 |
+| 95 | 126 | 170.18 | 170.39 |
+
+Both statistics and raw data remain low for two completions, then
+become high **on the same completion**. Matching the high statistics
+to the preceding low frame gives 117.61 Y mean absolute window error,
+versus 0.287 Y for the current frame. This rejects a one-frame stale
+statistics association. The observed control-to-visible effect spans
+two capture intervals; the future AE loop must allow settling rather
+than issuing another correction every frame. This is a bounded exposure
+step observation, not a complete sensor-latency characterization.
+
+Histogram remains disabled: the disputed `+0x2a8`/`+0x2ac` destination
+was never programmed or enabled.
+
+### Rejected earlier attempts
 
 The first full comparison is not a pass: streaming-time raw reads and
 the large debugfs dump caused dequeuing of old capture buffers. Even
@@ -84,14 +158,44 @@ The compact dump fits the initial seq-file page, avoiding repeated
 full-dump generation during buffer growth. Earlier 95-361 ms negative
 IRQ-to-capture differences must not be presented as current-frame data.
 The owner reports room lights were off during earlier attempts and has
-now confirmed a ready lit scene with a bright/dark edge.
+subsequently confirmed a ready lit scene. The fourth run fixed timing
+but remained black, with zero usable windows; it is not an accuracy pass.
+The fifth run above supplies the accepted illuminated comparison.
 
 ## Validation and remaining work
 
-The existing ten BBT recovery regressions pass. Targeted W=1 compilation
-passes; strict checkpatch and hardware/QEMU measurements are pending.
-All camera work must retain the 25-second hardware watchdog and local
-private logs/frames. No sensor, board DTS or binding changes are made.
+The existing ten BBT recovery regressions, targeted W=1 compilation and
+strict checkpatch pass. Current-kernel QEMU passes two 30-frame OV7725
+reference-board runs (640x480, zero gaps, 30.046/29.959 fps) and two
+ISP-statistics runs (1280x720, zero gaps, 30.308/29.996 fps), with 64
+statistics samples and zero guard/DMA errors. QEMU is a flow/lifecycle
+test, not the hardware image-accuracy evidence.
+
+Hardware watchdog-only proof, private `bbt-20261226-183243`, expired
+back to stock in **86.6 s**, with no ISP/capture module installation.
+The accepted camera measurement retains the **25-second watchdog**
+throughout, completes seven stream start/stops and three ISP module
+load/unload phases, and reports:
+
+- Zero capture gaps; zero AE/AWB guard errors, DMA access/status errors
+  and no-free-AE-buffer frames in every snapshot.
+- No logged statistics-drain/reset or stream-stop failure.
+- After video-module unload: **CMA free 24,316 KiB / total 24,576 KiB**,
+  matching the previous stopped baseline; MemAvailable 104,900 KiB.
+- Stock recovery in **84.6 s**; serial, ping and HTTP 200 confirmed.
+  Complete build/boot/test/stock cycle **301.0 s**.
+
+Raw logs, images, analysis JSON and private test scripts remain local
+under `~/camlogs/`, never sent to the build host or GitHub. Only tester
+source/binaries were transferred to/from the build host. No sensor,
+board DTS or binding changes are made; no flash/GPIO/IR-cut actuation.
+
+The three divinus commits were rewritten only to correct author and
+committer identity to `Ryan Gammon <ryan@gamnation.net>`; repository Git
+identity is set and the fork tip is `120d126a2407df68135c86f8ec0754c4943ddc40`.
+The source tree was verified identical to the old tip before the
+lease-protected force push. Historical Stage 4 commit IDs describe
+the original test runs, not the rewritten branch IDs.
 
 Step 2 (own damped in-kernel AE), separate H.264 VUI commit, owner live
 viewing, five-minute stability, 30-minute streaming, 20 restarts and
