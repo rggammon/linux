@@ -6,7 +6,6 @@
 
 #include <linux/bitfield.h>
 #include <linux/clk.h>
-#include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
@@ -18,12 +17,15 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
-#include <linux/seq_file.h>
+#include <linux/unaligned.h>
 #include <linux/workqueue.h>
 #include <media/v4l2-async.h>
+#include <media/v4l2-ctrls.h>
 #include <media/v4l2-device.h>
 #include <media/v4l2-fwnode.h>
 #include <media/v4l2-subdev.h>
+
+#include "gm-isp210-ae.h"
 
 #define PMU_POWER		0x0c
 #define PMU_ISP_OFF		BIT(12)
@@ -68,14 +70,6 @@
 #define ISP_HEIGHT		720
 #define ISP_CROP_TOP		40
 
-/* Temporary, opt-in measurement mode; not a tuning or statistics ABI. */
-static bool ae_statistics;
-module_param(ae_statistics, bool, 0400);
-MODULE_PARM_DESC(ae_statistics, "Debug-only AE DMA measurements (no automatic exposure)");
-static unsigned int ae_source;
-module_param(ae_source, uint, 0400);
-MODULE_PARM_DESC(ae_source, "Debug-only AE tap: 0 before gamma, 1 after gamma, 2 after YCC");
-
 struct isp_statistics_buffer {
 	void *cpu;
 	dma_addr_t dma;
@@ -95,8 +89,7 @@ struct isp_statistics_snapshot {
 	u64 guard_errors;
 	u64 dma_errors;
 	u32 bank;
-	u32 source;
-	u8 data[ISP_AE_BYTES];
+	u8 data[ISP_AE_RECORD_BYTES];
 };
 
 struct gm_isp210 {
@@ -117,7 +110,22 @@ struct gm_isp210 {
 	/* Protects IRQ/worker ownership and the debug-only snapshot. */
 	spinlock_t statistics_lock;
 	struct work_struct statistics_work;
-	struct dentry *debugfs;
+	struct v4l2_ctrl_handler controls;
+	struct v4l2_ctrl *exposure_controls[3];
+	struct v4l2_ctrl *gain_controls[2];
+	struct v4l2_ctrl *bias;
+	struct v4l2_ctrl *vblank;
+	struct v4l2_ctrl *sensor_exposure;
+	struct v4l2_ctrl *sensor_gain;
+	struct v4l2_ctrl *sensor_vblank;
+	struct isp_ae_setting setting;
+	u32 line_rate;
+	u32 settle_frame;
+	u32 last_y256;
+	u64 changes;
+	int ae_error;
+	bool settled;
+	bool settling;
 	unsigned int pending_ready;
 	unsigned int owned_ready;
 	int statistics_irq;
@@ -125,6 +133,8 @@ struct gm_isp210 {
 	bool statistics_running;
 	bool dma_safe;
 };
+
+static void isp_ae_process(struct gm_isp210 *isp, const u8 *data);
 
 static inline struct gm_isp210 *to_isp(struct v4l2_subdev *sd)
 {
@@ -190,15 +200,16 @@ static void isp_statistics_work(struct work_struct *work)
 			return;
 		}
 		for (bank = 0; bank < 2; bank++) {
+			u8 records[ISP_AE_RECORD_BYTES];
+
 			if (!(ready & BIT(bank)))
 				continue;
+			memcpy(records, isp->statistics[bank].cpu + ISP_GUARD_BYTES,
+			       sizeof(records));
 			spin_lock_irqsave(&isp->statistics_lock, flags);
-			memcpy(isp->snapshot.data,
-			       isp->statistics[bank].cpu + ISP_GUARD_BYTES,
-			       ISP_AE_BYTES);
+			memcpy(isp->snapshot.data, records, sizeof(records));
 			isp->snapshot.event = events[bank];
 			isp->snapshot.bank = bank;
-			isp->snapshot.source = ae_source;
 			isp->snapshot.samples++;
 			/* Non-overwrite DMA cannot refill this bank until after the copy. */
 			ret = regmap_write(isp->regs, ISP_STATISTICS_READY,
@@ -213,6 +224,7 @@ static void isp_statistics_work(struct work_struct *work)
 				spin_unlock_irqrestore(&isp->statistics_lock, flags);
 				return;
 			}
+			isp_ae_process(isp, records);
 		}
 	}
 }
@@ -272,33 +284,6 @@ error:
 	return IRQ_HANDLED;
 }
 
-static int isp_statistics_show(struct seq_file *file, void *unused)
-{
-	struct gm_isp210 *isp = file->private;
-	struct isp_statistics_snapshot *snapshot;
-	unsigned long flags;
-	unsigned int i;
-
-	snapshot = kmalloc_obj(*snapshot, GFP_KERNEL);
-	if (!snapshot)
-		return -ENOMEM;
-	spin_lock_irqsave(&isp->statistics_lock, flags);
-	*snapshot = isp->snapshot;
-	spin_unlock_irqrestore(&isp->statistics_lock, flags);
-	seq_printf(file, "timestamp_ns=%llu counter=%u ready=%08x bank=%u source=%u samples=%llu no_buffer_frames=%llu guard_errors=%llu dma_errors=%llu\n",
-		   snapshot->event.timestamp, snapshot->event.counter,
-		   snapshot->event.ready, snapshot->bank, snapshot->source,
-		   snapshot->samples, snapshot->no_buffer_frames,
-		   snapshot->guard_errors, snapshot->dma_errors);
-	for (i = 0; i < ISP_AE_RECORD_BYTES; i += 4)
-		seq_printf(file, "%02x%02x%02x%02x\n", snapshot->data[i],
-			   snapshot->data[i + 1], snapshot->data[i + 2],
-			   snapshot->data[i + 3]);
-	kfree(snapshot);
-	return 0;
-}
-DEFINE_SHOW_ATTRIBUTE(isp_statistics);
-
 static void isp_statistics_free(struct gm_isp210 *isp)
 {
 	unsigned int i;
@@ -325,6 +310,20 @@ static int isp_statistics_setup(struct gm_isp210 *isp)
 	isp->pending_ready = 0;
 	isp->owned_ready = 0;
 	spin_unlock_irqrestore(&isp->statistics_lock, flags);
+	v4l2_ctrl_lock(isp->exposure_controls[0]);
+	isp->ae_error = 0;
+	isp->settled = false;
+	isp->settling = false;
+	isp->changes = 0;
+	ret = regmap_update_bits(isp->regs, 0x098,
+				 GENMASK(27, 16) | GENMASK(11, 0),
+				 isp->setting.digital | isp->setting.digital << 16);
+	if (!ret)
+		ret = regmap_update_bits(isp->regs, 0x09c, GENMASK(11, 0),
+					 isp->setting.digital);
+	v4l2_ctrl_unlock(isp->exposure_controls[0]);
+	if (ret)
+		return ret;
 	for (i = 0; i < ARRAY_SIZE(isp->statistics); i++) {
 		struct isp_statistics_buffer *buffer = &isp->statistics[i];
 		u32 address = (buffer->dma + ISP_GUARD_BYTES) >> 2;
@@ -346,7 +345,7 @@ static int isp_statistics_setup(struct gm_isp210 *isp)
 	if (ret)
 		return ret;
 	/* Only AE is configured; shared AWB DMA has valid guarded destinations. */
-	ret = regmap_write(isp->regs, ISP_STATISTICS_CONTROL, 0x510 | ae_source);
+	ret = regmap_write(isp->regs, ISP_STATISTICS_CONTROL, 0x510);
 	if (ret)
 		return ret;
 	ret = regmap_write(isp->regs, 0x110, 0x00080008);
@@ -424,6 +423,253 @@ static int isp_statistics_stop(struct gm_isp210 *isp)
 			ret = -EOVERFLOW;
 	}
 	return ret;
+}
+
+static int isp_ae_apply(struct gm_isp210 *isp, struct isp_ae_setting next)
+{
+	unsigned int frame;
+	int ret;
+
+	if (next.exposure != isp->setting.exposure) {
+		ret = v4l2_ctrl_s_ctrl(isp->sensor_exposure, next.exposure);
+		if (ret)
+			return ret;
+		isp->setting.exposure = next.exposure;
+	}
+	if (next.gain != isp->setting.gain) {
+		ret = v4l2_ctrl_s_ctrl(isp->sensor_gain, next.gain);
+		if (ret)
+			return ret;
+		isp->setting.gain = next.gain;
+	}
+	if (next.digital != isp->setting.digital) {
+		ret = regmap_update_bits(isp->regs, 0x098,
+					 GENMASK(27, 16) | GENMASK(11, 0),
+					 next.digital | next.digital << 16);
+		if (!ret)
+			ret = regmap_update_bits(isp->regs, 0x09c,
+						 GENMASK(11, 0), next.digital);
+		if (ret)
+			return ret;
+		isp->setting.digital = next.digital;
+	}
+	ret = regmap_read(isp->regs, ISP_FRAME_COUNTER, &frame);
+	if (ret)
+		return ret;
+	isp->settle_frame = (frame + 3) & 0xffff;
+	isp->settling = true;
+	return 0;
+}
+
+static void isp_ae_process(struct gm_isp210 *isp, const u8 *data)
+{
+	static const u32 targets[] = { 35, 44, 56, 70, 88, 111, 140 };
+	struct isp_ae_setting next;
+	u64 sum = 0;
+	u32 frame = get_unaligned_le32(data) & 0xffff;
+	u32 i, extremes = 0, target, error;
+	bool auto_exposure, auto_gain;
+	int ret;
+
+	v4l2_ctrl_lock(isp->exposure_controls[0]);
+	if (!READ_ONCE(isp->statistics_running) || isp->ae_error)
+		goto unlock;
+	for (i = 0; i < 64; i++) {
+		u32 value = get_unaligned_le24(data + 4 + i * 12);
+
+		sum += value;
+		if (value < 2 * 158 * 88 || value > 250 * 158 * 88)
+			extremes++;
+	}
+	isp->last_y256 = div_u64(sum * 256, 64 * 158 * 88);
+	if (isp->settling && (s16)(frame - isp->settle_frame) < 0)
+		goto unlock;
+	isp->settling = false;
+	auto_exposure = isp->exposure_controls[0]->val == V4L2_EXPOSURE_AUTO;
+	auto_gain = isp->gain_controls[0]->val;
+	if (!auto_exposure && !auto_gain)
+		goto unlock;
+	target = targets[isp->bias->val] * 256;
+	error = abs((int)isp->last_y256 - (int)target);
+	if (error <= (isp->settled ? 6 : 3) * 256) {
+		isp->settled = true;
+		goto unlock;
+	}
+	isp->settled = false;
+	next = isp_ae_next(isp->setting, isp->last_y256, target / 256,
+			   extremes, auto_exposure, auto_gain,
+			   min_t(u32, isp->exposure_controls[1]->maximum, 824),
+			   isp->line_rate);
+	if (next.exposure == isp->setting.exposure &&
+	    next.gain == isp->setting.gain && next.digital == isp->setting.digital)
+		goto unlock;
+	ret = isp_ae_apply(isp, next);
+	if (ret) {
+		isp->ae_error = ret;
+		dev_err(isp->sd.dev, "AE setting failed: %d; holding current settings\n", ret);
+	} else {
+		isp->changes++;
+	}
+unlock:
+	v4l2_ctrl_unlock(isp->exposure_controls[0]);
+}
+
+static int isp_get_control(struct v4l2_ctrl *ctrl)
+{
+	struct gm_isp210 *isp = container_of(ctrl->handler, struct gm_isp210, controls);
+
+	if (ctrl->id == V4L2_CID_EXPOSURE_AUTO) {
+		isp->exposure_controls[1]->val = isp->setting.exposure;
+		isp->exposure_controls[2]->val = isp->setting.digital;
+	} else if (ctrl->id == V4L2_CID_AUTOGAIN) {
+		isp->gain_controls[1]->val = isp->setting.gain;
+	}
+	return 0;
+}
+
+static int isp_set_control(struct v4l2_ctrl *ctrl)
+{
+	struct gm_isp210 *isp = container_of(ctrl->handler, struct gm_isp210, controls);
+	struct isp_ae_setting next = isp->setting;
+	int ret = 0;
+
+	if (!isp->sensor)
+		return -ENOLINK;
+	switch (ctrl->id) {
+	case V4L2_CID_VBLANK:
+		if ((isp->exposure_controls[0]->val == V4L2_EXPOSURE_AUTO ||
+		     isp->gain_controls[0]->val) && ctrl->val != 28)
+			return -EBUSY;
+		ret = v4l2_ctrl_s_ctrl(isp->sensor_vblank, ctrl->val);
+		if (!ret)
+			ret = __v4l2_ctrl_modify_range(isp->exposure_controls[1],
+						       1, 800 + ctrl->val - 4, 1, 821);
+		if (!ret)
+			next.exposure = min_t(u32, next.exposure, 800 + ctrl->val - 4);
+		break;
+	case V4L2_CID_EXPOSURE_AUTO:
+		if (ctrl->val == V4L2_EXPOSURE_AUTO && isp->vblank->val != 28)
+			return -EBUSY;
+		if (ctrl->val == V4L2_EXPOSURE_MANUAL) {
+			next.exposure = isp->exposure_controls[1]->val;
+			next.digital = isp->exposure_controls[2]->val;
+		}
+		break;
+	case V4L2_CID_AUTOGAIN:
+		if (ctrl->val && isp->vblank->val != 28)
+			return -EBUSY;
+		if (!ctrl->val)
+			next.gain = isp->gain_controls[1]->val;
+		break;
+	case V4L2_CID_AUTO_EXPOSURE_BIAS:
+		isp->settled = false;
+		break;
+	default:
+		return -EINVAL;
+	}
+	if (!ret && READ_ONCE(isp->statistics_running)) {
+		ret = isp_ae_apply(isp, next);
+	} else if (!ret) {
+		ret = v4l2_ctrl_s_ctrl(isp->sensor_exposure, next.exposure);
+		if (!ret)
+			ret = v4l2_ctrl_s_ctrl(isp->sensor_gain, next.gain);
+		if (!ret)
+			isp->setting = next;
+	}
+	if (ret)
+		dev_err(isp->sd.dev, "ISP control %#x failed: %d\n", ctrl->id, ret);
+	else
+		isp->settled = false;
+	return ret;
+}
+
+static const struct v4l2_ctrl_ops isp_control_ops = {
+	.s_ctrl = isp_set_control,
+	.g_volatile_ctrl = isp_get_control,
+};
+
+static int isp_init_controls(struct gm_isp210 *isp)
+{
+	static const s64 bias[] = { -1000, -667, -333, 0, 333, 667, 1000 };
+	struct v4l2_ctrl_handler *handler = &isp->controls;
+	struct v4l2_ctrl *pixel_rate, *hblank, *ctrl;
+	s64 rate;
+	u32 blank;
+	int ret;
+
+	isp->sensor_exposure = v4l2_ctrl_find(isp->sensor->ctrl_handler, V4L2_CID_EXPOSURE);
+	isp->sensor_gain = v4l2_ctrl_find(isp->sensor->ctrl_handler, V4L2_CID_ANALOGUE_GAIN);
+	isp->sensor_vblank = v4l2_ctrl_find(isp->sensor->ctrl_handler, V4L2_CID_VBLANK);
+	pixel_rate = v4l2_ctrl_find(isp->sensor->ctrl_handler, V4L2_CID_PIXEL_RATE);
+	hblank = v4l2_ctrl_find(isp->sensor->ctrl_handler, V4L2_CID_HBLANK);
+	if (!isp->sensor_exposure || !isp->sensor_gain || !isp->sensor_vblank ||
+	    !pixel_rate || !hblank)
+		return dev_err_probe(isp->sd.dev, -EINVAL, "missing sensor AE controls\n");
+	rate = v4l2_ctrl_g_ctrl_int64(pixel_rate);
+	blank = v4l2_ctrl_g_ctrl(hblank);
+	isp->line_rate = div_s64(rate, ISP_WIDTH + blank);
+	isp->setting = (struct isp_ae_setting) {
+		.exposure = v4l2_ctrl_g_ctrl(isp->sensor_exposure),
+		.gain = v4l2_ctrl_g_ctrl(isp->sensor_gain),
+		.digital = 1024,
+	};
+	v4l2_ctrl_handler_free(handler);
+	v4l2_ctrl_handler_init(handler, 10);
+	isp->exposure_controls[0] = v4l2_ctrl_new_std_menu(handler, &isp_control_ops,
+							   V4L2_CID_EXPOSURE_AUTO,
+							   V4L2_EXPOSURE_MANUAL, 0,
+							   V4L2_EXPOSURE_MANUAL);
+	isp->exposure_controls[1] = v4l2_ctrl_new_std(handler, &isp_control_ops,
+						      V4L2_CID_EXPOSURE, 1,
+						      isp->sensor_exposure->maximum,
+						      1, isp->setting.exposure);
+	isp->exposure_controls[2] = v4l2_ctrl_new_std(handler, &isp_control_ops,
+						      V4L2_CID_DIGITAL_GAIN,
+						      1024, 2048, 1, 1024);
+	isp->gain_controls[0] = v4l2_ctrl_new_std(handler, &isp_control_ops,
+						  V4L2_CID_AUTOGAIN, 0, 1, 1, 0);
+	isp->gain_controls[1] = v4l2_ctrl_new_std(handler, &isp_control_ops,
+						  V4L2_CID_ANALOGUE_GAIN,
+						  0, 63, 1, isp->setting.gain);
+	isp->bias = v4l2_ctrl_new_int_menu(handler, &isp_control_ops,
+					   V4L2_CID_AUTO_EXPOSURE_BIAS,
+					   ARRAY_SIZE(bias) - 1, 3, bias);
+	isp->vblank = v4l2_ctrl_new_std(handler, &isp_control_ops,
+					V4L2_CID_VBLANK, 28,
+					isp->sensor_vblank->maximum, 1, 28);
+	ctrl = v4l2_ctrl_new_std(handler, NULL, V4L2_CID_HBLANK, blank, blank, 1, blank);
+	if (ctrl)
+		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+	v4l2_ctrl_new_std(handler, NULL, V4L2_CID_PIXEL_RATE, rate, rate, 1, rate);
+	ret = handler->error;
+	if (ret)
+		return ret;
+	v4l2_ctrl_auto_cluster(ARRAY_SIZE(isp->exposure_controls),
+			       isp->exposure_controls, V4L2_EXPOSURE_MANUAL, true);
+	v4l2_ctrl_auto_cluster(ARRAY_SIZE(isp->gain_controls),
+			       isp->gain_controls, 0, true);
+	isp->sd.ctrl_handler = handler;
+	return 0;
+}
+
+static int isp_log_status(struct v4l2_subdev *sd)
+{
+	struct gm_isp210 *isp = to_isp(sd);
+	struct isp_statistics_snapshot snapshot;
+	unsigned long flags;
+
+	spin_lock_irqsave(&isp->statistics_lock, flags);
+	snapshot = isp->snapshot;
+	spin_unlock_irqrestore(&isp->statistics_lock, flags);
+	v4l2_ctrl_lock(isp->exposure_controls[0]);
+	v4l2_info(sd, "AE Y256=%u exposure=%u gain=%u digital=%u changes=%llu error=%d\n",
+		  isp->last_y256, isp->setting.exposure, isp->setting.gain,
+		  isp->setting.digital, isp->changes, isp->ae_error);
+	v4l2_ctrl_unlock(isp->exposure_controls[0]);
+	v4l2_info(sd, "statistics frames=%llu blocked=%llu guards=%llu errors=%llu\n",
+		  snapshot.samples, snapshot.no_buffer_frames,
+		  snapshot.guard_errors, snapshot.dma_errors);
+	return 0;
 }
 
 /*
@@ -696,21 +942,18 @@ static int isp_enable_streams(struct v4l2_subdev *sd,
 	ret = isp_load_gamma(isp);
 	if (ret)
 		goto suspend;
-	if (ae_statistics) {
-		ret = isp_statistics_setup(isp);
-		if (ret)
-			goto suspend;
-	}
+	ret = isp_statistics_setup(isp);
+	if (ret)
+		goto suspend;
 	ret = v4l2_subdev_enable_streams(isp->sensor, isp->sensor_pad, BIT_ULL(0));
 	if (ret)
 		goto suspend;
 	ret = regmap_write(isp->regs, ISP_FUNCTION,
-			   ISP_CAPTURE | ISP_GAMMA | (ae_statistics ? ISP_AEWB : 0));
+			   ISP_CAPTURE | ISP_GAMMA | ISP_AEWB);
 	if (!ret)
 		ret = isp_check_input(isp);
 	if (ret) {
-		if (ae_statistics)
-			isp_statistics_stop(isp);
+		isp_statistics_stop(isp);
 		stop_ret = regmap_write(isp->regs, ISP_FUNCTION, 0);
 		if (stop_ret)
 			dev_err(sd->dev, "ISP startup cleanup failed: %d\n", stop_ret);
@@ -726,7 +969,7 @@ static int isp_enable_streams(struct v4l2_subdev *sd,
 
 suspend:
 	dev_err(sd->dev, "stream startup failed: %d\n", ret);
-	if (ae_statistics && READ_ONCE(isp->statistics_running))
+	if (READ_ONCE(isp->statistics_running))
 		isp_statistics_stop(isp);
 	pm_runtime_put_sync_suspend(sd->dev);
 	return ret;
@@ -739,8 +982,7 @@ static int isp_disable_streams(struct v4l2_subdev *sd,
 	struct gm_isp210 *isp = to_isp(sd);
 	int ret = 0, sensor_ret, pm_ret, function_ret;
 
-	if (ae_statistics)
-		ret = isp_statistics_stop(isp);
+	ret = isp_statistics_stop(isp);
 	function_ret = regmap_write(isp->regs, ISP_FUNCTION, 0);
 	if (!ret)
 		ret = function_ret;
@@ -765,6 +1007,10 @@ static const struct v4l2_subdev_video_ops isp_video_ops = {
 	.s_stream = v4l2_subdev_s_stream_helper,
 };
 
+static const struct v4l2_subdev_core_ops isp_core_ops = {
+	.log_status = isp_log_status,
+};
+
 static const struct v4l2_subdev_pad_ops isp_pad_ops = {
 	.enum_mbus_code = isp_enum_code,
 	.enum_frame_size = isp_enum_size,
@@ -776,6 +1022,7 @@ static const struct v4l2_subdev_pad_ops isp_pad_ops = {
 };
 
 static const struct v4l2_subdev_ops isp_ops = {
+	.core = &isp_core_ops,
 	.video = &isp_video_ops,
 	.pad = &isp_pad_ops,
 };
@@ -807,8 +1054,7 @@ static int isp_bound(struct v4l2_async_notifier *notifier,
 		return dev_err_probe(isp->sd.dev, ret, "sensor link failed\n");
 	isp->sensor_pad = pad;
 	isp->sensor = sensor;
-	isp->sd.ctrl_handler = sensor->ctrl_handler;
-	return 0;
+	return isp_init_controls(isp);
 }
 
 static void isp_unbind(struct v4l2_async_notifier *notifier,
@@ -910,10 +1156,9 @@ static int isp_probe(struct platform_device *pdev)
 	isp->sd.entity.ops = &isp_entity_ops;
 	spin_lock_init(&isp->statistics_lock);
 	INIT_WORK(&isp->statistics_work, isp_statistics_work);
+	v4l2_ctrl_handler_init(&isp->controls, 0);
 	isp->dma_safe = true;
-	if (ae_statistics) {
-		if (ae_source > 2)
-			return dev_err_probe(dev, -EINVAL, "invalid debug AE tap\n");
+	{
 		ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
 		if (ret)
 			return dev_err_probe(dev, ret, "statistics DMA mask failed\n");
@@ -980,29 +1225,8 @@ static int isp_probe(struct platform_device *pdev)
 	if (ret)
 		goto cleanup_notifier;
 	ret = v4l2_async_register_subdev(&isp->sd);
-	if (!ret) {
-		if (ae_statistics) {
-			isp->debugfs = debugfs_create_dir(dev_name(dev), NULL);
-			if (IS_ERR(isp->debugfs)) {
-				ret = PTR_ERR(isp->debugfs);
-				isp->debugfs = NULL;
-				dev_err(dev, "debug statistics directory failed: %d\n", ret);
-				v4l2_async_unregister_subdev(&isp->sd);
-				goto unregister_notifier;
-			}
-			if (IS_ERR(debugfs_create_file("ae_statistics", 0400,
-						       isp->debugfs, isp,
-						       &isp_statistics_fops))) {
-				ret = -ENODEV;
-				dev_err(dev, "debug statistics file unavailable\n");
-				debugfs_remove_recursive(isp->debugfs);
-				v4l2_async_unregister_subdev(&isp->sd);
-				goto unregister_notifier;
-			}
-		}
+	if (!ret)
 		return 0;
-	}
-unregister_notifier:
 	v4l2_async_nf_unregister(&isp->notifier);
 cleanup_notifier:
 	v4l2_async_nf_cleanup(&isp->notifier);
@@ -1012,6 +1236,7 @@ cleanup_entity:
 	mutex_destroy(&isp->lock);
 	media_entity_cleanup(&isp->sd.entity);
 free_statistics:
+	v4l2_ctrl_handler_free(&isp->controls);
 	isp_statistics_free(isp);
 	return ret;
 }
@@ -1023,7 +1248,6 @@ static void isp_remove(struct platform_device *pdev)
 	struct v4l2_event event = { .type = V4L2_EVENT_EOS };
 	int ret;
 
-	debugfs_remove_recursive(isp->debugfs);
 	v4l2_subdev_notify(sd, V4L2_DEVICE_NOTIFY_EVENT, &event);
 	if (isp->streaming) {
 		ret = v4l2_subdev_disable_streams(sd, ISP_SOURCE, BIT_ULL(0));
@@ -1037,6 +1261,7 @@ static void isp_remove(struct platform_device *pdev)
 	v4l2_subdev_cleanup(sd);
 	media_entity_cleanup(&sd->entity);
 	mutex_destroy(&isp->lock);
+	v4l2_ctrl_handler_free(&isp->controls);
 	if (isp->dma_safe)
 		isp_statistics_free(isp);
 	else
