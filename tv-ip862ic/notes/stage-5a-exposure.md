@@ -1,7 +1,7 @@
 # Stage 5a: automatic exposure and H.264 colour range
 
-Work started 2026-12-26. **Step 1 measurements passed; stopped for owner
-review before Step 2. Automatic exposure is not implemented or qualified.**
+Work started 2026-12-26. **Owner accepted Step 1 on 2026-12-27;
+Step 2 is in development, not yet qualified.**
 White balance, denoise, night mode, IR-cut and frame-rate changes are
 outside this stage.
 
@@ -14,6 +14,33 @@ outside this stage.
   origin, current-frame association and guarded DMA/stop validation.
 - No GPIO, clock, physical wiring or white-balance conclusion changed.
   The [board ledger](tv-ip862ic-board-wiring.md) remains authoritative.
+- Added the owner's 2026-12-27 observation of stock night-mode IR-cut
+  position persisting into OpenIPC. Step 1 images had the filter out,
+  causing pale/purple colour and infrared brightness; their spatial,
+  gamma and timing comparisons remain valid. IR-cut comes before AWB.
+
+## Step 2 policy
+
+Source 0 and initial linear target 70. Ignore statistics from the two
+frames after a setting change; bound correction at black/clipped extremes.
+Use exposure first, analogue gain second and at most 2x RGB digital gain
+last, with native VBLANK 28 / approximately 30 fps and 60-Hz exposure
+quantization when sufficiently illuminated.
+
+Develop with manual defaults. After AE qualification, enable auto exposure
+and gain by default in a separate final commit and test divinus with no
+exposure options. Standard auto clusters must retain active values when
+switching to manual and report actual values while automatic. Manual
+tools select manual first, tolerating sensors without auto controls.
+Normal streaming is silent; short V4L2 log-status supplies diagnostics.
+Remove the measurement module parameters and debugfs view.
+
+Do not change the ISP startup check or either driver's unbind handling:
+the coordinator will merge OpenIPC/linux#928 after this stage. Keep AE
+mostly in separate functions/commits. Before each owner-observed test,
+prompt and wait for readiness; record light conditions and inherited
+filter position. Ask the owner to select stock day mode before image
+comparisons; never actuate the filter in this stage.
 
 ## Step 1: debug-only statistics
 

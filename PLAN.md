@@ -427,6 +427,15 @@ workaround. Details: `tv-ip862ic/notes/stage-4-divinus.md`.
   structured binary) plus a control interface.
 - Day/night: light sensor (SAR ADC) + IR-cut + mono mode.
 
+**Ordering correction, 2026-12-27:** qualify IR-cut control before AWB.
+Stock leaves the filter out in a dark room, and that position persists
+into our RAM boot: infrared brightness and pale/purple colour confound
+white-balance judgement. Record the inherited filter position in each AE
+test. Before comparing with stock, prompt the owner to select stock day
+mode and verify the image. No filter GPIO actuation belongs to Stage 5a.
+Prompt the owner before any test requiring lights or live image observation;
+do not start an unattended viewing window before they confirm readiness.
+
 **Exit:** image quality close to stock in daylight, indoor light and IR night.
 
 **Stage 5a, 2026-12-26:** AE-only scope plus a separate H.264 range/matrix
@@ -436,8 +445,8 @@ ownership and debug-only measurements. Three fixed-light exposure levels
 confirm pre/post-gamma taps, crop-relative windows and current-frame
 association; maximum usable-window error is 0.920 Y before gamma and
 0.470 Y after gamma. QEMU reference OV7725 and statistics flow pass.
-Watchdog recovery and stopped CMA baseline pass. **Stopped for owner
-review of the comparison before implementing AE.** The algorithm, H.264
+Watchdog recovery and stopped CMA baseline pass. **Owner accepted Step 1
+on 2026-12-27; Step 2 is in development.** The algorithm, H.264
 VUI commit and full live/endurance qualification remain pending.
 Details: `tv-ip862ic/notes/stage-5a-exposure.md`.
 
@@ -478,5 +487,5 @@ Details: `tv-ip862ic/notes/stage-5a-exposure.md`.
 | 3a ISP plumbing | M1 and revised M2 passed | Pattern-off mean luma 2.53 -> 17.03 with gain, 50.17 with 4x exposure and 241.93 with flashlight. Live sensor/ISP/source-2 link confirmed. Keep mux 1 and watchdog/clock guards. |
 | 3b First frame | M3 and M4 passed; exposure discriminator records scene light | Owner-confirmed own-gamma still, 300 contiguous frames at 30.011568 fps, 20 restarts and native ten-second DMABUF H.264. Same-boot gain9/32/63 response and six sensor registers match with capture alone / MCP200 idle / encoding. CMA stays 24 MiB. |
 | 4 divinus | live playback/endurance/reconnect/restart passed; fixed-exposure limitations remain | Separate DMABUF-only native 720p backend; 54,026 frames decoded over 30 minutes, zero capture gaps, two clients, ten reconnects and ten process restarts. 7.57% divinus CPU, RSS 1,596..1,600 KiB, active free CMA 8,532 KiB. Owner confirms smooth video and delay under 0.5 s; muted low-light colour/no automatic adaptation remain Stage 5. Stock recovery passed; AE and full-range VUI decision deferred. |
-| 5 3A/tuning | 5a statistics measured; awaiting owner review before AE | Three brightness levels qualify 64-window DMA record layout, gamma taps, crop origin and current-frame association; guarded AE/AWB DMA and QEMU reference route pass. AE algorithm, separate H.264 range/matrix commit and full qualification pending; AWB/night/denoise untouched. See Stage 5a note. |
+| 5 3A/tuning | 5a statistics accepted; AE development underway | Owner accepted Step 1; AE and H.264 range/matrix commits/full qualification pending. Record inherited IR-cut state; qualify IR-cut before AWB. Develop with manual defaults, enable auto defaults only in a final tested commit. Startup check/unbind under OpenIPC/linux#928 remain untouched here. |
 | 6 Board/PTZ | not started | |
