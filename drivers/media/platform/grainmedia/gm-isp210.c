@@ -6,7 +6,10 @@
 
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/debugfs.h>
 #include <linux/delay.h>
+#include <linux/dma-mapping.h>
+#include <linux/interrupt.h>
 #include <linux/ktime.h>
 #include <linux/math64.h>
 #include <linux/mfd/syscon.h>
@@ -15,6 +18,8 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
+#include <linux/seq_file.h>
+#include <linux/workqueue.h>
 #include <media/v4l2-async.h>
 #include <media/v4l2-device.h>
 #include <media/v4l2-fwnode.h>
@@ -25,6 +30,21 @@
 #define ISP_FUNCTION		0x000
 #define ISP_CAPTURE		BIT(31)
 #define ISP_GAMMA		BIT(5)
+#define ISP_AEWB			BIT(16)
+#define ISP_STATISTICS_CONTROL	0x100
+#define ISP_DMA_CONTROL		0x200
+#define ISP_STATISTICS_PINGPONG	BIT(22)
+#define ISP_STATISTICS_READY	0x3e0
+#define ISP_STATUS		0x3e4
+#define ISP_INTERRUPT		0x3e8
+#define ISP_AE_INTERRUPT		BIT(0)
+#define ISP_FRAME_START		BIT(17)
+#define ISP_FRAME_END		BIT(18)
+#define ISP_AE_READY		GENMASK(7, 0)
+#define ISP_AE_BYTES		12292
+#define ISP_AWB_BYTES		98308
+#define ISP_GUARD_BYTES		128
+#define ISP_GUARD_VALUE		0xa5
 #define ISP_RESET		0x008
 #define ISP_SW_RESET		BIT(28)
 #define ISP_RESET_DELAY		GENMASK(27, 24)
@@ -47,6 +67,37 @@
 #define ISP_HEIGHT		720
 #define ISP_CROP_TOP		40
 
+/* Temporary, opt-in measurement mode; not a tuning or statistics ABI. */
+static bool ae_statistics;
+module_param(ae_statistics, bool, 0400);
+MODULE_PARM_DESC(ae_statistics, "Debug-only AE DMA measurements (no automatic exposure)");
+static unsigned int ae_source;
+module_param(ae_source, uint, 0400);
+MODULE_PARM_DESC(ae_source, "Debug-only AE tap: 0 before gamma, 1 after gamma, 2 after YCC");
+
+struct isp_statistics_buffer {
+	void *cpu;
+	dma_addr_t dma;
+	size_t bytes;
+};
+
+struct isp_statistics_event {
+	u64 timestamp;
+	u32 counter;
+	u32 ready;
+};
+
+struct isp_statistics_snapshot {
+	struct isp_statistics_event event;
+	u64 samples;
+	u64 no_buffer_frames;
+	u64 guard_errors;
+	u64 dma_errors;
+	u32 bank;
+	u32 source;
+	u8 data[ISP_AE_BYTES];
+};
+
 struct gm_isp210 {
 	struct v4l2_subdev sd;
 	struct media_pad pads[2];
@@ -59,11 +110,319 @@ struct gm_isp210 {
 	/* Serializes active pad state and stream transitions. */
 	struct mutex lock;
 	bool streaming;
+	struct isp_statistics_buffer statistics[4];
+	struct isp_statistics_snapshot snapshot;
+	struct isp_statistics_event pending[2];
+	/* Protects IRQ/worker ownership and the debug-only snapshot. */
+	spinlock_t statistics_lock;
+	struct work_struct statistics_work;
+	struct dentry *debugfs;
+	unsigned int pending_ready;
+	unsigned int owned_ready;
+	int statistics_irq;
+	int misc_irq;
+	bool statistics_running;
+	bool dma_safe;
 };
 
 static inline struct gm_isp210 *to_isp(struct v4l2_subdev *sd)
 {
 	return container_of(sd, struct gm_isp210, sd);
+}
+
+static bool isp_statistics_guards(struct gm_isp210 *isp)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(isp->statistics); i++) {
+		struct isp_statistics_buffer *buffer = &isp->statistics[i];
+		u8 *bytes = buffer->cpu;
+
+		if (memchr_inv(bytes, ISP_GUARD_VALUE, ISP_GUARD_BYTES) ||
+		    memchr_inv(bytes + ISP_GUARD_BYTES + buffer->bytes,
+			       ISP_GUARD_VALUE, ISP_GUARD_BYTES))
+			return false;
+	}
+	return true;
+}
+
+static void isp_statistics_work(struct work_struct *work)
+{
+	struct gm_isp210 *isp = container_of(work, struct gm_isp210,
+					    statistics_work);
+	struct isp_statistics_event events[2];
+	unsigned long flags;
+	unsigned int ready, bank, status;
+	int ret;
+
+	for (;;) {
+		spin_lock_irqsave(&isp->statistics_lock, flags);
+		ready = isp->pending_ready;
+		memcpy(events, isp->pending, sizeof(events));
+		isp->pending_ready = 0;
+		spin_unlock_irqrestore(&isp->statistics_lock, flags);
+		if (!ready || !READ_ONCE(isp->statistics_running))
+			return;
+		dma_rmb();
+		ret = regmap_read(isp->regs, ISP_STATUS, &status);
+		if (!ret && (status & (BIT(0) | BIT(4)))) {
+			spin_lock_irqsave(&isp->statistics_lock, flags);
+			isp->snapshot.dma_errors++;
+			spin_unlock_irqrestore(&isp->statistics_lock, flags);
+			dev_err_ratelimited(isp->sd.dev, "AE/AWB DMA status=%08x\n", status);
+			ret = regmap_write(isp->regs, ISP_STATUS,
+					   status & (BIT(0) | BIT(4)));
+		}
+		if (ret) {
+			dev_err(isp->sd.dev, "statistics status access failed: %d\n", ret);
+			return;
+		}
+		if (!isp_statistics_guards(isp)) {
+			spin_lock_irqsave(&isp->statistics_lock, flags);
+			isp->snapshot.guard_errors++;
+			spin_unlock_irqrestore(&isp->statistics_lock, flags);
+			dev_err(isp->sd.dev, "AE/AWB DMA guard corrupted\n");
+			ret = regmap_update_bits(isp->regs, ISP_FUNCTION, ISP_AEWB, 0);
+			if (ret)
+				dev_err(isp->sd.dev, "statistics shutdown failed: %d\n", ret);
+			WRITE_ONCE(isp->statistics_running, false);
+			return;
+		}
+		for (bank = 0; bank < 2; bank++) {
+			if (!(ready & BIT(bank)))
+				continue;
+			spin_lock_irqsave(&isp->statistics_lock, flags);
+			memcpy(isp->snapshot.data,
+			       isp->statistics[bank].cpu + ISP_GUARD_BYTES,
+			       ISP_AE_BYTES);
+			isp->snapshot.event = events[bank];
+			isp->snapshot.bank = bank;
+			isp->snapshot.source = ae_source;
+			isp->snapshot.samples++;
+			/* Non-overwrite DMA cannot refill this bank until after the copy. */
+			ret = regmap_write(isp->regs, ISP_STATISTICS_READY,
+					   0xf << (bank * 4));
+			if (!ret)
+				isp->owned_ready &= ~BIT(bank);
+			spin_unlock_irqrestore(&isp->statistics_lock, flags);
+			if (ret) {
+				dev_err(isp->sd.dev, "AE buffer release failed: %d\n", ret);
+				spin_lock_irqsave(&isp->statistics_lock, flags);
+				isp->snapshot.dma_errors++;
+				spin_unlock_irqrestore(&isp->statistics_lock, flags);
+				return;
+			}
+		}
+	}
+}
+
+static irqreturn_t isp_statistics_irq(int irq, void *data)
+{
+	struct gm_isp210 *isp = data;
+	struct isp_statistics_event event;
+	unsigned long flags;
+	unsigned int interrupt, bank;
+	int ret;
+
+	if (!READ_ONCE(isp->statistics_running))
+		return IRQ_NONE;
+	ret = regmap_read(isp->regs, ISP_INTERRUPT, &interrupt);
+	if (ret)
+		goto error;
+	interrupt &= irq == isp->statistics_irq ? ISP_AE_INTERRUPT : ISP_FRAME_START;
+	if (!interrupt)
+		return IRQ_NONE;
+	event.timestamp = ktime_get_ns();
+	ret = regmap_read(isp->regs, ISP_FRAME_COUNTER, &event.counter);
+	if (ret)
+		goto error;
+	spin_lock_irqsave(&isp->statistics_lock, flags);
+	ret = regmap_read(isp->regs, ISP_STATISTICS_READY, &event.ready);
+	if (ret) {
+		spin_unlock_irqrestore(&isp->statistics_lock, flags);
+		goto error;
+	}
+	if ((interrupt & ISP_FRAME_START) &&
+	    (event.ready & ISP_AE_READY) == ISP_AE_READY)
+		isp->snapshot.no_buffer_frames++;
+	if (interrupt & ISP_AE_INTERRUPT) {
+		for (bank = 0; bank < 2; bank++) {
+			if ((event.ready & (0xf << (bank * 4))) !=
+			    (0xf << (bank * 4)) || (isp->owned_ready & BIT(bank)))
+				continue;
+			isp->pending[bank] = event;
+			isp->pending_ready |= BIT(bank);
+			isp->owned_ready |= BIT(bank);
+		}
+	}
+	spin_unlock_irqrestore(&isp->statistics_lock, flags);
+	ret = regmap_write(isp->regs, ISP_INTERRUPT, interrupt);
+	if (ret)
+		goto error;
+	if (interrupt & ISP_AE_INTERRUPT)
+		schedule_work(&isp->statistics_work);
+	return IRQ_HANDLED;
+
+error:
+	spin_lock_irqsave(&isp->statistics_lock, flags);
+	isp->snapshot.dma_errors++;
+	spin_unlock_irqrestore(&isp->statistics_lock, flags);
+	dev_err_ratelimited(isp->sd.dev, "statistics IRQ access failed: %d\n", ret);
+	return IRQ_HANDLED;
+}
+
+static int isp_statistics_show(struct seq_file *file, void *unused)
+{
+	struct gm_isp210 *isp = file->private;
+	struct isp_statistics_snapshot *snapshot;
+	unsigned long flags;
+	unsigned int i;
+
+	snapshot = kmalloc_obj(*snapshot, GFP_KERNEL);
+	if (!snapshot)
+		return -ENOMEM;
+	spin_lock_irqsave(&isp->statistics_lock, flags);
+	*snapshot = isp->snapshot;
+	spin_unlock_irqrestore(&isp->statistics_lock, flags);
+	seq_printf(file, "timestamp_ns=%llu counter=%u ready=%08x bank=%u source=%u samples=%llu no_buffer_frames=%llu guard_errors=%llu dma_errors=%llu\n",
+		   snapshot->event.timestamp, snapshot->event.counter,
+		   snapshot->event.ready, snapshot->bank, snapshot->source,
+		   snapshot->samples, snapshot->no_buffer_frames,
+		   snapshot->guard_errors, snapshot->dma_errors);
+	for (i = 0; i < ISP_AE_BYTES; i += 4)
+		seq_printf(file, "%02x%02x%02x%02x\n", snapshot->data[i],
+			   snapshot->data[i + 1], snapshot->data[i + 2],
+			   snapshot->data[i + 3]);
+	kfree(snapshot);
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(isp_statistics);
+
+static void isp_statistics_free(struct gm_isp210 *isp)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(isp->statistics); i++) {
+		struct isp_statistics_buffer *buffer = &isp->statistics[i];
+
+		if (buffer->cpu)
+			dma_free_coherent(isp->sd.dev,
+					  buffer->bytes + 2 * ISP_GUARD_BYTES,
+					  buffer->cpu, buffer->dma);
+		buffer->cpu = NULL;
+	}
+}
+
+static int isp_statistics_setup(struct gm_isp210 *isp)
+{
+	unsigned long flags;
+	unsigned int i, value;
+	int ret;
+
+	spin_lock_irqsave(&isp->statistics_lock, flags);
+	memset(&isp->snapshot, 0, sizeof(isp->snapshot));
+	isp->pending_ready = 0;
+	isp->owned_ready = 0;
+	spin_unlock_irqrestore(&isp->statistics_lock, flags);
+	for (i = 0; i < ARRAY_SIZE(isp->statistics); i++) {
+		struct isp_statistics_buffer *buffer = &isp->statistics[i];
+		u32 address = (buffer->dma + ISP_GUARD_BYTES) >> 2;
+
+		memset(buffer->cpu, ISP_GUARD_VALUE,
+		       buffer->bytes + 2 * ISP_GUARD_BYTES);
+		ret = regmap_write(isp->regs, 0x290 + i * 4, address);
+		if (ret)
+			return ret;
+		ret = regmap_read(isp->regs, 0x290 + i * 4, &value);
+		if (ret)
+			return ret;
+		if (value != address)
+			return dev_err_probe(isp->sd.dev, -EIO,
+					     "statistics base %u readback mismatch\n", i);
+	}
+	ret = regmap_update_bits(isp->regs, ISP_DMA_CONTROL,
+				 ISP_STATISTICS_PINGPONG, ISP_STATISTICS_PINGPONG);
+	if (ret)
+		return ret;
+	/* Only AE is configured; shared AWB DMA has valid guarded destinations. */
+	ret = regmap_write(isp->regs, ISP_STATISTICS_CONTROL, 0x510 | ae_source);
+	if (ret)
+		return ret;
+	ret = regmap_write(isp->regs, 0x110, 0x00080008);
+	if (!ret)
+		ret = regmap_write(isp->regs, 0x114, 0x0058009e);
+	if (!ret)
+		ret = regmap_write(isp->regs, 0x118, 0x00080008);
+	if (!ret)
+		ret = regmap_write(isp->regs, 0x11c, 0);
+	if (!ret)
+		ret = regmap_write(isp->regs, 0x120, 0xffff0000);
+	if (!ret)
+		ret = regmap_write(isp->regs, ISP_STATISTICS_READY, 0xffff);
+	if (!ret)
+		ret = regmap_write(isp->regs, ISP_INTERRUPT,
+				   ISP_AE_INTERRUPT | ISP_FRAME_START);
+	if (!ret)
+		ret = regmap_update_bits(isp->regs, ISP_INTERRUPT_MASK,
+					 ISP_AE_INTERRUPT | ISP_FRAME_START, 0);
+	if (ret)
+		return ret;
+	dma_wmb();
+	isp->dma_safe = false;
+	WRITE_ONCE(isp->statistics_running, true);
+	return 0;
+}
+
+static int isp_statistics_stop(struct gm_isp210 *isp)
+{
+	unsigned int function, status;
+	int ret, mask_ret;
+
+	WRITE_ONCE(isp->statistics_running, false);
+	ret = regmap_update_bits(isp->regs, ISP_FUNCTION, ISP_AEWB, 0);
+	mask_ret = regmap_update_bits(isp->regs, ISP_INTERRUPT_MASK,
+				      ISP_AE_INTERRUPT | ISP_FRAME_START,
+				      ISP_AE_INTERRUPT | ISP_FRAME_START);
+	synchronize_irq(isp->statistics_irq);
+	synchronize_irq(isp->misc_irq);
+	cancel_work_sync(&isp->statistics_work);
+	if (!ret)
+		ret = mask_ret;
+	if (!ret)
+		ret = regmap_read(isp->regs, ISP_FUNCTION, &function);
+	if (!ret && (function & ISP_CAPTURE)) {
+		ret = regmap_write(isp->regs, ISP_STATUS, ISP_FRAME_END);
+		if (!ret)
+			ret = regmap_read_poll_timeout(isp->regs, ISP_STATUS, status,
+						       status & ISP_FRAME_END,
+						       1000, 100000);
+	}
+	if (ret) {
+		dev_err(isp->sd.dev, "statistics drain failed: %d; resetting ISP\n", ret);
+		mask_ret = regmap_write(isp->regs, ISP_RESET,
+					ISP_SW_RESET | FIELD_PREP(ISP_RESET_DELAY, 15));
+		if (!mask_ret)
+			mask_ret = regmap_read_poll_timeout(isp->regs, ISP_RESET, status,
+							    !(status & ISP_SW_RESET),
+							    10, 100000);
+		isp->dma_safe = !mask_ret;
+		if (mask_ret)
+			dev_err(isp->sd.dev, "statistics reset failed: %d\n", mask_ret);
+	} else {
+		isp->dma_safe = true;
+	}
+	dma_rmb();
+	if (!isp_statistics_guards(isp)) {
+		unsigned long flags;
+
+		spin_lock_irqsave(&isp->statistics_lock, flags);
+		isp->snapshot.guard_errors++;
+		spin_unlock_irqrestore(&isp->statistics_lock, flags);
+		dev_err(isp->sd.dev, "AE/AWB DMA guard corrupted at stop\n");
+		if (!ret)
+			ret = -EOVERFLOW;
+	}
+	return ret;
 }
 
 /*
@@ -336,13 +695,21 @@ static int isp_enable_streams(struct v4l2_subdev *sd,
 	ret = isp_load_gamma(isp);
 	if (ret)
 		goto suspend;
+	if (ae_statistics) {
+		ret = isp_statistics_setup(isp);
+		if (ret)
+			goto suspend;
+	}
 	ret = v4l2_subdev_enable_streams(isp->sensor, isp->sensor_pad, BIT_ULL(0));
 	if (ret)
 		goto suspend;
-	ret = regmap_write(isp->regs, ISP_FUNCTION, ISP_CAPTURE | ISP_GAMMA);
+	ret = regmap_write(isp->regs, ISP_FUNCTION,
+			   ISP_CAPTURE | ISP_GAMMA | (ae_statistics ? ISP_AEWB : 0));
 	if (!ret)
 		ret = isp_check_input(isp);
 	if (ret) {
+		if (ae_statistics)
+			isp_statistics_stop(isp);
 		stop_ret = regmap_write(isp->regs, ISP_FUNCTION, 0);
 		if (stop_ret)
 			dev_err(sd->dev, "ISP startup cleanup failed: %d\n", stop_ret);
@@ -358,6 +725,8 @@ static int isp_enable_streams(struct v4l2_subdev *sd,
 
 suspend:
 	dev_err(sd->dev, "stream startup failed: %d\n", ret);
+	if (ae_statistics && READ_ONCE(isp->statistics_running))
+		isp_statistics_stop(isp);
 	pm_runtime_put_sync_suspend(sd->dev);
 	return ret;
 }
@@ -367,9 +736,13 @@ static int isp_disable_streams(struct v4l2_subdev *sd,
 			       u32 pad, u64 streams_mask)
 {
 	struct gm_isp210 *isp = to_isp(sd);
-	int ret, sensor_ret, pm_ret;
+	int ret = 0, sensor_ret, pm_ret, function_ret;
 
-	ret = regmap_write(isp->regs, ISP_FUNCTION, 0);
+	if (ae_statistics)
+		ret = isp_statistics_stop(isp);
+	function_ret = regmap_write(isp->regs, ISP_FUNCTION, 0);
+	if (!ret)
+		ret = function_ret;
 	sensor_ret = v4l2_subdev_disable_streams(isp->sensor, isp->sensor_pad,
 						 BIT_ULL(0));
 	if (sensor_ret)
@@ -507,6 +880,7 @@ static int isp_probe(struct platform_device *pdev)
 	struct fwnode_handle *endpoint;
 	struct gm_isp210 *isp;
 	void __iomem *base;
+	unsigned int i;
 	int ret;
 
 	isp = devm_kzalloc(dev, sizeof(*isp), GFP_KERNEL);
@@ -533,12 +907,52 @@ static int isp_probe(struct platform_device *pdev)
 	strscpy(isp->sd.name, "gm-isp210", sizeof(isp->sd.name));
 	isp->sd.entity.function = MEDIA_ENT_F_PROC_VIDEO_ISP;
 	isp->sd.entity.ops = &isp_entity_ops;
+	spin_lock_init(&isp->statistics_lock);
+	INIT_WORK(&isp->statistics_work, isp_statistics_work);
+	isp->dma_safe = true;
+	if (ae_statistics) {
+		if (ae_source > 2)
+			return dev_err_probe(dev, -EINVAL, "invalid debug AE tap\n");
+		ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+		if (ret)
+			return dev_err_probe(dev, ret, "statistics DMA mask failed\n");
+		for (i = 0; i < ARRAY_SIZE(isp->statistics); i++) {
+			struct isp_statistics_buffer *buffer = &isp->statistics[i];
+
+			buffer->bytes = i < 2 ? ISP_AE_BYTES : ISP_AWB_BYTES;
+			buffer->cpu = dma_alloc_coherent(dev,
+							 buffer->bytes + 2 * ISP_GUARD_BYTES,
+							 &buffer->dma, GFP_KERNEL);
+			if (!buffer->cpu) {
+				ret = -ENOMEM;
+				goto free_statistics;
+			}
+		}
+		isp->statistics_irq = platform_get_irq_byname(pdev, "statistics");
+		if (isp->statistics_irq < 0) {
+			ret = isp->statistics_irq;
+			goto free_statistics;
+		}
+		isp->misc_irq = platform_get_irq_byname(pdev, "misc");
+		if (isp->misc_irq < 0) {
+			ret = isp->misc_irq;
+			goto free_statistics;
+		}
+		ret = devm_request_irq(dev, isp->statistics_irq, isp_statistics_irq,
+				       0, dev_name(dev), isp);
+		if (ret)
+			goto free_statistics;
+		ret = devm_request_irq(dev, isp->misc_irq, isp_statistics_irq,
+				       0, dev_name(dev), isp);
+		if (ret)
+			goto free_statistics;
+	}
 	isp->pads[ISP_SINK].flags = MEDIA_PAD_FL_SINK;
 	isp->pads[ISP_SOURCE].flags = MEDIA_PAD_FL_SOURCE;
 	ret = media_entity_pads_init(&isp->sd.entity, ARRAY_SIZE(isp->pads),
 				     isp->pads);
 	if (ret)
-		return ret;
+		goto free_statistics;
 	mutex_init(&isp->lock);
 	isp->sd.state_lock = &isp->lock;
 	ret = v4l2_subdev_init_finalize(&isp->sd);
@@ -565,8 +979,29 @@ static int isp_probe(struct platform_device *pdev)
 	if (ret)
 		goto cleanup_notifier;
 	ret = v4l2_async_register_subdev(&isp->sd);
-	if (!ret)
+	if (!ret) {
+		if (ae_statistics) {
+			isp->debugfs = debugfs_create_dir(dev_name(dev), NULL);
+			if (IS_ERR(isp->debugfs)) {
+				ret = PTR_ERR(isp->debugfs);
+				isp->debugfs = NULL;
+				dev_err(dev, "debug statistics directory failed: %d\n", ret);
+				v4l2_async_unregister_subdev(&isp->sd);
+				goto unregister_notifier;
+			}
+			if (IS_ERR(debugfs_create_file("ae_statistics", 0400,
+						       isp->debugfs, isp,
+						       &isp_statistics_fops))) {
+				ret = -ENODEV;
+				dev_err(dev, "debug statistics file unavailable\n");
+				debugfs_remove_recursive(isp->debugfs);
+				v4l2_async_unregister_subdev(&isp->sd);
+				goto unregister_notifier;
+			}
+		}
 		return 0;
+	}
+unregister_notifier:
 	v4l2_async_nf_unregister(&isp->notifier);
 cleanup_notifier:
 	v4l2_async_nf_cleanup(&isp->notifier);
@@ -575,6 +1010,8 @@ cleanup_notifier:
 cleanup_entity:
 	mutex_destroy(&isp->lock);
 	media_entity_cleanup(&isp->sd.entity);
+free_statistics:
+	isp_statistics_free(isp);
 	return ret;
 }
 
@@ -585,6 +1022,7 @@ static void isp_remove(struct platform_device *pdev)
 	struct v4l2_event event = { .type = V4L2_EVENT_EOS };
 	int ret;
 
+	debugfs_remove_recursive(isp->debugfs);
 	v4l2_subdev_notify(sd, V4L2_DEVICE_NOTIFY_EVENT, &event);
 	if (isp->streaming) {
 		ret = v4l2_subdev_disable_streams(sd, ISP_SOURCE, BIT_ULL(0));
@@ -598,6 +1036,10 @@ static void isp_remove(struct platform_device *pdev)
 	v4l2_subdev_cleanup(sd);
 	media_entity_cleanup(&sd->entity);
 	mutex_destroy(&isp->lock);
+	if (isp->dma_safe)
+		isp_statistics_free(isp);
+	else
+		dev_err(sd->dev, "retaining statistics buffers: DMA stop not proven\n");
 }
 
 static const struct dev_pm_ops isp_pm_ops = {
