@@ -2,7 +2,7 @@
 
 Work and hardware qualification: 2026-12-24. Source is OpenIPC/divinus
 (MIT), fork `rggammon/divinus`, branch `gm8126-v4l2`, current implementation
-commit `446710e`. Build checkout:
+commit `446710e` (historical test ID). Build checkout:
 `/mnt/scratch/geoduck-tmp/divinus` on geoduck-tools. Lab serial, TFTP and
 `bbt.py` run **locally on blobfish**; `sumo-host` is a Windows-only alias.
 All transfers to/from the build host originate on blobfish.
@@ -203,7 +203,7 @@ sender report rather than the larger maximum-size RTCP union.
 The latter initially desynchronized TCP framing; native TCP/UDP decoding
 and explicit interleaved-length tests now pass.
 
-**Kernel issue to decide later:** capture is full-range UYVY, but MCP200's
+**Historical kernel issue, resolved in Stage 5a:** capture is full-range UYVY, but MCP200's
 H.264 SPS does not signal range/matrix/transfer adequately; FFprobe
 omits range/colour-space fields (unknown). Players can interpret it as
 limited range and add contrast/clipping. Divinus does not transform pixels
@@ -213,6 +213,15 @@ The final owner reports muted low-light colour, not an isolated range fault;
 decoded-still/player contrast attribution remains unqualified.
 Do not attribute the earlier exposure issue to this metadata alone.
 No new capture/encoder driver defect was demonstrated by the endurance run.
+
+**2026-12-27 follow-up:** [Stage 5a](stage-5a-exposure.md) qualifies
+source-0 AE, automatic defaults/manual compatibility, and a separate
+kernel H.264 range/matrix commit. Native ffprobe now reports full-range
+BT.601/sRGB and the decoded frame matches the raw reference within normal
+compression. Stock Always Day/filter-in was confirmed for comparison;
+inherited stock night-filter position confounds colour and infrared
+brightness. IR-cut qualification now precedes AWB. Stage 4 results above
+remain the original fixed-exposure evidence, not automatic-AE qualification.
 
 ## Stage 5 first work
 

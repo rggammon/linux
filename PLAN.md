@@ -438,16 +438,23 @@ do not start an unattended viewing window before they confirm readiness.
 
 **Exit:** image quality close to stock in daylight, indoor light and IR night.
 
-**Stage 5a, 2026-12-26:** AE-only scope plus a separate H.264 range/matrix
-commit; no AWB, denoise, night mode, IR-cut or frame-rate change. Step 1
-has guarded AE/AWB DMA destinations for their shared enable, non-overwrite
-ownership and debug-only measurements. Three fixed-light exposure levels
-confirm pre/post-gamma taps, crop-relative windows and current-frame
-association; maximum usable-window error is 0.920 Y before gamma and
-0.470 Y after gamma. QEMU reference OV7725 and statistics flow pass.
-Watchdog recovery and stopped CMA baseline pass. **Owner accepted Step 1
-on 2026-12-27; Step 2 is in development.** The algorithm, H.264
-VUI commit and full live/endurance qualification remain pending.
+**Stage 5a qualified 2026-12-27:** in-kernel source-0 AE, target 70,
+two-frame settling, exposure/gain/limited digital-gain priority and
+standard auto/manual/bias controls. Automatic exposure/gain defaults
+were enabled in a separate final tested commit; no-options divinus works.
+Owner light/flashlight/lens-cover tests settle in about two seconds
+without pumping; a 12-minute unchanged-setting interval passes stability.
+Thirty-minute decoding, 20 clean restarts and injected failed-stop restart
+pass. Guarded AE/AWB DMA is allocated once per device; image/command/
+histogram DMA remains off, debug parameters/view are removed.
+Separate H.264 VUI commit reports full range/BT.601/sRGB and decoded frames
+match raw within normal compression. Owner stock-day snapshot comparison
+accepts similar brightness. Quiet streaming has zero capture gaps,
+10.06% total/6.98% divinus CPU and fixed RSS/CMA; the diagnostic-heavy
+run's capture gaps and bounded 264-KiB heap watermark are reported, not hidden.
+Stock recovery passes. No sensor/DTS/binding, startup-check or unbind
+changes; OpenIPC/linux#928 remains for the coordinator to merge.
+AWB, denoise, night mode, IR-cut actuation and slower fps remain outside 5a.
 Details: `tv-ip862ic/notes/stage-5a-exposure.md`.
 
 ### Stage 6: board features and packaging
@@ -487,5 +494,5 @@ Details: `tv-ip862ic/notes/stage-5a-exposure.md`.
 | 3a ISP plumbing | M1 and revised M2 passed | Pattern-off mean luma 2.53 -> 17.03 with gain, 50.17 with 4x exposure and 241.93 with flashlight. Live sensor/ISP/source-2 link confirmed. Keep mux 1 and watchdog/clock guards. |
 | 3b First frame | M3 and M4 passed; exposure discriminator records scene light | Owner-confirmed own-gamma still, 300 contiguous frames at 30.011568 fps, 20 restarts and native ten-second DMABUF H.264. Same-boot gain9/32/63 response and six sensor registers match with capture alone / MCP200 idle / encoding. CMA stays 24 MiB. |
 | 4 divinus | live playback/endurance/reconnect/restart passed; fixed-exposure limitations remain | Separate DMABUF-only native 720p backend; 54,026 frames decoded over 30 minutes, zero capture gaps, two clients, ten reconnects and ten process restarts. 7.57% divinus CPU, RSS 1,596..1,600 KiB, active free CMA 8,532 KiB. Owner confirms smooth video and delay under 0.5 s; muted low-light colour/no automatic adaptation remain Stage 5. Stock recovery passed; AE and full-range VUI decision deferred. |
-| 5 3A/tuning | 5a statistics accepted; AE development underway | Owner accepted Step 1; AE and H.264 range/matrix commits/full qualification pending. Record inherited IR-cut state; qualify IR-cut before AWB. Develop with manual defaults, enable auto defaults only in a final tested commit. Startup check/unbind under OpenIPC/linux#928 remain untouched here. |
+| 5 3A/tuning | 5a AE + H.264 range qualified; later tuning pending | Automatic defaults/manual hold/bias, pre-gamma measurements and digital feedback verified. Owner live and stock-day comparisons pass; 12-minute stable settings, 30-minute decode, 20 restarts and failed-stop recovery pass. Quiet flow is gap-free with fixed RSS/CMA and CPU recorded. IR-cut qualification comes before AWB. Startup check/unbind under OpenIPC/linux#928 untouched. |
 | 6 Board/PTZ | not started | |

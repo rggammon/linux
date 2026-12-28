@@ -1,7 +1,7 @@
 # Stage 5a: automatic exposure and H.264 colour range
 
-Work started 2026-12-26. **Owner accepted Step 1 on 2026-12-27;
-Step 2 is in development, not yet qualified.**
+Work started 2026-12-26, qualified 2026-12-27. **Automatic exposure and
+gain are on by default; H.264 range/matrix signalling is qualified.**
 White balance, denoise, night mode, IR-cut and frame-rate changes are
 outside this stage.
 
@@ -18,8 +18,11 @@ outside this stage.
   position persisting into OpenIPC. Step 1 images had the filter out,
   causing pale/purple colour and infrared brightness; their spatial,
   gamma and timing comparisons remain valid. IR-cut comes before AWB.
+- Added live AE response, steady settings, guarded memory/restart and
+  failed-stop recovery qualification, plus digital-gain feedback.
+- Updated H.264 range/matrix/transfer and raw-versus-decoded qualification.
 
-## Step 2 policy
+## Step 2: own in-kernel AE
 
 Source 0 and initial linear target 70. Ignore statistics from the two
 frames after a setting change; bound correction at black/clipped extremes.
@@ -27,30 +30,81 @@ Use exposure first, analogue gain second and at most 2x RGB digital gain
 last, with native VBLANK 28 / approximately 30 fps and 60-Hz exposure
 quantization when sufficiently illuminated.
 
-Develop with manual defaults. After AE qualification, enable auto exposure
-and gain by default in a separate final commit and test divinus with no
-exposure options. Standard auto clusters must retain active values when
-switching to manual and report actual values while automatic. Manual
-tools select manual first, tolerating sensors without auto controls.
-Normal streaming is silent; short V4L2 log-status supplies diagnostics.
-Remove the measurement module parameters and debugfs view.
+Development used manual defaults. After qualification, separate commit
+`16bd81d0a` enabled auto exposure/autogain by default; the no-options
+divinus run below verifies it. The measurement module parameters and
+debugfs view are removed. Statistics allocations now belong to normal
+device lifetime, including manual operation. Normal AE streaming prints
+nothing; explicit V4L2 log-status is two short lines. The existing
+stream-start input-proof message is unchanged.
 
-Do not change the ISP startup check or either driver's unbind handling:
-the coordinator will merge OpenIPC/linux#928 after this stage. Keep AE
-mostly in separate functions/commits. Before each owner-observed test,
+The ISP startup check and both drivers' unbind handling are unchanged:
+the coordinator will merge OpenIPC/linux#928 after this stage. AE lives
+mostly in separate functions, with its arithmetic in `gm-isp210-ae.h`.
+Before each owner-observed test,
 prompt and wait for readiness; record light conditions and inherited
 filter position. Ask the owner to select stock day mode before image
 comparisons; never actuate the filter in this stage.
 
-## Step 1: debug-only statistics
+The independently written controller:
+
+- Averages the 64 pre-gamma Y sums at fixed-point precision. It scales
+  the current exposure/gain product by target/current Y, not a vendor
+  algorithm or vendor AE module.
+- Bounds normal ratio steps to approximately 2/3..3/2. If at least half
+  the window means are below 2 or above 250, bounds tighten to 4/5..5/4.
+- Enters a hold within 3 Y of target and remains held within 6 Y.
+  The standard exposure-bias menu spans -1..+1 EV in thirds, with targets
+  35/44/56/70/88/111/140. Zero EV/target 70 was retained after owner
+  comparison with stock.
+- Allocates exposure first, analogue gain second and at most 2x RGB
+  digital gain last. Automatic exposure is capped at 824 lines; gain
+  index 0..63 represents 1..15.5x. Digital gain uses unity 1024 and
+  maximum 2048. The fixed raw R/B white-balance gains are not changed.
+- Uses 207-line multiples (about 8.33 ms) below the maximum exposure
+  when applicable. At the dark limit it uses the full 824 lines, about
+  33.2 ms. Automatic operation requires VBLANK 28; it never lowers fps.
+- After successful writes, reads the ISP counter and ignores samples
+  until counter+3: the first two subsequent frames are not used for
+  another correction. It compares against the recorded IRQ counter,
+  not QEMU's independently retained DMA header sequence.
+
+Standard auto clusters expose `V4L2_CID_EXPOSURE_AUTO` and
+`V4L2_CID_AUTOGAIN`, with volatile readings of actual active exposure,
+analogue gain and RGB digital gain. Switching to manual retains these
+values; later manual writes use the sensor's existing line/index units.
+The manual VBLANK/exposure range remains available. Inactive manual
+writes during automatic mode follow V4L2's normal ignored-write behaviour,
+verified on the camera. Divinus `--gain`/`--exposure` disables the
+corresponding automatic controls first, tolerating absent/disabled auto
+controls but reporting other errors. Private testers do likewise.
+
+Guard/DMA/I2C errors are explicit; a setting failure latches an error and
+halts further automatic corrections until restart. Work is cancelled
+before sensor shutdown or buffer release. Repeated QEMU testing exposed
+a stopped-state IRQ race: returning unhandled before masking a live
+level interrupt could disable the line. Commit `42f6b6e2` requests IRQs
+disabled, enables them only after live state is established, and disables
+them synchronously before marking statistics stopped.
+
+RGB gain registers `+0x98/+0x9c` are documented in GM8126 rev 0.4
+20.4.2.33-34, PDF p616. A final manual camera test at exposure 100/gain 9
+gave source-0 mean Y **3.633 -> 5.797 -> 3.691** for digital gain
+**1 -> 1.5 -> 1** (three samples per state). Thus this gain is visible
+to the pre-gamma feedback. The near-black response is not an exact gain
+calibration: its 1.583 ratio also illustrates why extreme steps are
+bounded. All guards/errors remained zero and 567 frames had no gaps.
+Private evidence: `~/camlogs/bbt-20261227-163016/`.
+
+## Step 1: statistics research (historical debug interface)
 
 Opt in with `modprobe gm-isp210 ae_statistics=1 ae_source=0`.
 `ae_source=1` selects the post-gamma tap; `2` selects post-YCC.
-These read-only module parameters and the root-readable debugfs
+In commits `52add06`/`b62faf5`, these read-only module parameters and the root-readable debugfs
 `ae_statistics` snapshot are temporary measurement facilities, not a
-production statistics ABI. Default operation remains fixed manual
-exposure with ISP statistics disabled. Remove the facilities before
-upstream submission, or explicitly retain them as debug-only.
+production statistics ABI. That experiment defaulted to fixed manual
+exposure with ISP statistics disabled. **The final driver has neither
+these parameters nor the debugfs view**; its normal statistics source is 0.
 
 Sources: GM8126 rev 0.4, 20.4.2.1 (shared AE/AWB enable),
 20.4.2.53/56-60 (tap, overwrite, windows, thresholds),
@@ -217,14 +271,138 @@ under `~/camlogs/`, never sent to the build host or GitHub. Only tester
 source/binaries were transferred to/from the build host. No sensor,
 board DTS or binding changes are made; no flash/GPIO/IR-cut actuation.
 
-The three divinus commits were rewritten only to correct author and
+The three original divinus commits were rewritten only to correct author and
 committer identity to `Ryan Gammon <ryan@gamnation.net>`; repository Git
-identity is set and the fork tip is `120d126a2407df68135c86f8ec0754c4943ddc40`.
+identity is set; the rewritten original tip is `120d126`.
 The source tree was verified identical to the old tip before the
 lease-protected force push. Historical Stage 4 commit IDs describe
 the original test runs, not the rewritten branch IDs.
 
-Step 2 (own damped in-kernel AE), separate H.264 VUI commit, owner live
-viewing, five-minute stability, 30-minute streaming, 20 restarts and
-failed-stop recovery remain unstarted. No final quality or stock
-comparison claim is made.
+The later manual-compatibility update is divinus `eb58756`. Its focused
+host regressions and ASan/UBSan checks pass.
+
+## Step 3: H.264 colour range
+
+Separate kernel commit `564a7d57d` resolves the raw queue's standard V4L2
+colour defaults, preserves its complete colour format on the coded queue,
+and emits SPS video-signal/colour-description fields. No pixel conversion
+or userspace bitstream rewrite is used.
+
+Native camera `ffprobe` reports:
+
+| Field | Result |
+| --- | --- |
+| Range | `pc` (full) |
+| Matrix | `smpte170m` (BT.601) |
+| Transfer | `iec61966-2-1` (sRGB) |
+| Primaries | `bt709` |
+
+A cache-synchronized reference from the exact final capture DMABUF
+matches the decoded final H.264 frame within normal lossy compression:
+Y mean **56.469 / 56.611**, Y MAE **2.193**, Y PSNR **38.98 dB**;
+U/V MAE **2.414 / 1.341**, PSNR **38.09 / 42.97 dB**. Both raw frames
+are exactly 1,843,200 bytes. Camera-side hashes match all transfers.
+
+The first private tester omitted `V4L2_PIX_FMT_PRIV_MAGIC`; V4L2 therefore
+cleared its extended colour fields and resolved YUV to limited range.
+The SPS correctly reported `tv` for that queue. Correcting the tester
+gave the full-range result above. Divinus already passes the complete
+negotiated capture format; it needs no range workaround.
+
+## Final camera qualification
+
+Every run retained the 25-second hardware watchdog, RAM-only execution
+and private local logs. The owner selected stock **Always Day Mode** and
+confirmed filter-in/recognizable stock video before the live run. No
+OpenIPC filter or GPIO actuation was performed.
+
+Private `~/camlogs/stage5a-live-20261227-first/`, kernel
+`7.3.9-g42f6b6e29718`, divinus `eb58756`:
+
+- Owner watched ffplay while switching room lights, using a flashlight
+  and covering/uncovering the lens: **settles within about two seconds
+  without pumping**.
+- **53,988 frames decoded over 30 minutes**, FFmpeg `-xerror`, zero decoder
+  drops/duplicates/errors. Exposure 824/gain 31/digital 1024 held
+  unchanged for **720 seconds** in the sustained run.
+- **20 divinus restarts**, 202..204 frames each, all with **zero sequence
+  gaps**. Stopped CMA is **24,076 KiB** every time with statistics/modules
+  retained; active CMA is **8,300 KiB**, total 24,576 KiB.
+- An I2C-core maximum-write-length limit rejected the sensor standby
+  write before transmission. The driver explicitly logged `-95`;
+  after removing the private limit, restart produced 203 gap-free frames.
+  The existing failed-stop fix `3d74e50b3` remained intact.
+- Modules unloaded to **24,316 KiB CMA free**. Watchdog stock recovery
+  took **88.0 s**, with serial/ping/HTTP 200; complete cycle 2,383.2 s.
+
+The diagnostic-heavy endurance run had **19 capture sequence gaps**,
+so it is not claimed gap-free. Capture-node log-status was too verbose
+and competed with capture ioctls. The corrected quiet tester queries the
+ISP subdevice and logs status only after stopping. This is a tester
+correction, not a capture-driver or stream workaround.
+
+During live activity divinus VmData rose **264 KiB** (8,932 -> 9,196),
+then stayed fixed from 820 s through 1,890 s. RSS reached 1,908 KiB
+and later fell to 1,840 KiB; CMA was constant throughout. This is a
+bounded allocation watermark, not a claim of zero heap change during
+changing-client/scene activity. No continuing memory growth was observed.
+
+Private `~/camlogs/stage5a-quiet-20261227-first/`, same code, confirms the
+normal path: **10,806 decoded frames over six minutes**, **zero capture
+gaps**, capture **30.01352..30.01357 fps**, RSS **1,636 KiB**,
+VmData **8,928 KiB**, constant active CMA **8,300 KiB** and zero
+guard/DMA/blocked-bank/AE errors. Steady measured CPU:
+**10.06% total, 6.98% divinus**, versus the earlier Stage 4
+9.90%/7.57% fixed-exposure baseline. Under heavy live diagnostics the
+figures were 12.68%/10.21%; do not attribute all of that difference to AE.
+
+Final automatic-default commit `16bd81d0a` was tested privately in
+`~/camlogs/stage5a-default-20261227-first/`:
+
+- Divinus started **without exposure options or an auto-enable command**.
+  Auto exposure/autogain were active on every sampled read.
+- **2,696 frames decoded over 90 seconds** without decoder errors/drops.
+- Switching to manual held **824/27 -> 824/27**; the updated divinus
+  `--gain 9 --exposure 400` returned exactly 9/400 with both modes manual.
+- Four capture gaps occurred in this test including snapshot/manual-control
+  activity; the separate quiet run above establishes gap-free normal flow.
+- All guards/AE/DMA errors were zero, CMA returned to 24,316 KiB, and
+  stock recovered in **85.1 s**. Complete cycle 361.6 s.
+
+Final-code QEMU confirms automatic defaults, two ISP stream cycles and
+live statistics without IRQ disable/error. Its first ISP cycle has one
+emulation startup gap; it is not hardware cadence evidence. The unchanged
+OV7725 reference route passes two 30-frame 640x480 runs with zero gaps at
+**30.045 / 29.980 fps**. Earlier QEMU tests also qualify the deliberately
+failed-stop restart and source/coded colour-format propagation.
+
+The owner compared the private automatic snapshot with stock's JPEG
+snapshot of the same scene in Always Day Mode and accepted **similar,
+usable brightness**. Target 70 therefore remains unchanged. The final
+camera state is stock, not an installed OpenIPC service.
+
+## Dim light, remaining quality and white balance
+
+At 30 fps AE uses exposure up to 824 lines, then sensor gain up to
+15.5x and RGB digital gain up to 2x. The live test reached both gain
+limits. Very dark scenes remain photon-limited/noisy; digital gain
+cannot add photons. A roughly 7.5-fps mode would allow about four times
+the exposure (two stops) and correspondingly less gain. Stage 3 measured
+the benefit at VTS 3312/exposure 3284; no slower mode is added here.
+
+Remaining priorities:
+
+1. Deterministic IR-cut state/control: stock night position can persist
+   into OpenIPC and make colour pale/purple while admitting infrared.
+   The manual Always Day test condition is not automatic day/night support.
+2. Low-light noise and the native-30-fps exposure ceiling; denoise remains
+   outside this stage.
+3. Fixed white balance/colour correction under different illuminants.
+4. Highlight clipping/tone, black-level, shading and hot-pixel tuning.
+
+White balance needs **IR-cut qualification first**, then neutral targets
+under known light with a recorded filter state, and independently
+validated AWB RGB statistics/layout/frame association before an original
+R/B-gain algorithm. Guarded AWB destinations alone do not qualify AWB.
+No white-balance, denoise, night-mode, light-sensor or IR-cut control was
+implemented here. No PR or issue was opened; only the owner forks were pushed.
