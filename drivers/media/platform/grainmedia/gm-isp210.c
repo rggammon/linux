@@ -633,7 +633,7 @@ static int isp_init_controls(struct gm_isp210 *isp)
 	isp->exposure_controls[0] = v4l2_ctrl_new_std_menu(handler, &isp_control_ops,
 							   V4L2_CID_EXPOSURE_AUTO,
 							   V4L2_EXPOSURE_MANUAL, 0,
-							   V4L2_EXPOSURE_MANUAL);
+							   V4L2_EXPOSURE_AUTO);
 	isp->exposure_controls[1] = v4l2_ctrl_new_std(handler, &isp_control_ops,
 						      V4L2_CID_EXPOSURE, 1,
 						      isp->sensor_exposure->maximum,
@@ -642,7 +642,7 @@ static int isp_init_controls(struct gm_isp210 *isp)
 						      V4L2_CID_DIGITAL_GAIN,
 						      1024, 2048, 1, 1024);
 	isp->gain_controls[0] = v4l2_ctrl_new_std(handler, &isp_control_ops,
-						  V4L2_CID_AUTOGAIN, 0, 1, 1, 0);
+						  V4L2_CID_AUTOGAIN, 0, 1, 1, 1);
 	isp->gain_controls[1] = v4l2_ctrl_new_std(handler, &isp_control_ops,
 						  V4L2_CID_ANALOGUE_GAIN,
 						  0, 63, 1, isp->setting.gain);
