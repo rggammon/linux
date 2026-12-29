@@ -18,9 +18,9 @@ OV9710 (raw Bayer, 10-bit parallel) -> ISP210 (demosaic/3A) -> capture/scaler
 
 ## Decisions so far
 
-- **ISP model: Anyka-style.** ISP pipeline and 3A live in the kernel; tuning is
-  loaded from a file (like the vendor's `isp_ov9710.cfg`); a small control
-  interface for runtime tweaks. Closest to the vendor architecture
+- **ISP model: Anyka-style.** ISP pipeline and 3A live in the kernel, with
+  standard V4L2 controls. AE needs no tuning file; decide in 5e whether later
+  tuning does (like the vendor's `isp_ov9710.cfg`). Closest to the vendor architecture
   (`fisp0.ko` + `fisp_gm_ae.ko`/`fisp_gm_awb.ko` + per-sensor cfg), and it has
   precedent in OpenIPC (Anyka AK39xx). Rejected for now: rkisp1-style (3A in
   userspace via libcamera; majestic/divinus don't use libcamera, and the 726 MHz
@@ -30,7 +30,12 @@ OV9710 (raw Bayer, 10-bit parallel) -> ISP210 (demosaic/3A) -> capture/scaler
   use it only if OpenIPC builds one.
 - **Sensor driver:** a standard V4L2 sub-device for OV9710 (I2C 7-bit `0x30`,
   chip ID `0x97 0x11`; same ID as OV9712).
-- **Small PRs per stage**, each useful alone, rather than one big drop.
+- **Small PRs, one topic per stage**, each useful alone, rather than one big
+  drop. The table under [Stages](#stages) maps them.
+- **IR-cut and IR LEDs: driven by divinus through GPIOs**, as on OpenIPC's other
+  boards (OpenIPC/linux#396, #441). A V4L2 sub-device with
+  `V4L2_CID_BAND_STOP_FILTER` is offered as an alternative in OpenIPC/linux#846
+  and OpenIPC/divinus#124; switch if OpenIPC prefers it.
 
 ## Lab setup
 
@@ -175,6 +180,8 @@ Flash layout today: OpenIPC nsboot + our U-Boot (rggammon/u-boot
 - **Never `saveenv`** in experiments.
 - Never drive **GPIO0 pin 19** low: it is an active-low reset line (probably
   flash HOLD#/RESET#); low hard-hangs the board.
+- Never leave **GPIO0 pin 6** on: it powers the IR-cut filter. Pulse it for 100 ms,
+  and only through `tools/ircut.c` or divinus.
 - Don't read the BME block (0x92D00000) raw.
 - Don't run `sudo` on the TrueNAS host (geoduck). The container is fine.
 - The pan mechanism is mechanically strained: small PTZ moves only, never ONVIF
@@ -242,6 +249,30 @@ levels), `ISP_BLC`, `ISP_RMC` (big LUT), `ISP_DPC`, `ISP_RDN`, `ISP_CTK`,
 
 Each stage: one chat, a short notes file (`tv-ip862ic/notes/stage-N-*.md`),
 and, where it makes sense, a small PR. Update this plan's status table at the end of each stage.
+
+### Stages and PRs
+
+State on 2026-12-29. "Fork" means done and tested, but not sent.
+
+| Stage | Topic | PRs | State | Waits for |
+|---|---|---|---|---|
+| 0 | Lab, SD, watchdog | OpenIPC/linux#770, #837 | merged | |
+| 1 | Data path research | none | done | |
+| 2 | Board DTS, OV9710 | OpenIPC/linux#856 | merged | |
+| 3 | ISP210, capture link, first picture | OpenIPC/linux#928 | open, requested fix pushed | review |
+| 4 | Streaming | divinus: GM8126 backend | fork | #928; best after divinus#123 and #124 |
+| 5a | Automatic exposure | linux: AE in `gm-isp210` | fork, two fixes left | #928 |
+| 5a | H.264 colour range | linux: `gm-mcp200` | fork, one fix left | nothing |
+| 5b | IR-cut and IR LEDs by request | OpenIPC/divinus#123, #124 | open | review |
+| 5c | White balance | linux: AWB in `gm-isp210` | next | 5a on top of #928 |
+| 5d | Automatic day/night | linux: SAR ADC; divinus: switching, greyscale | not started | 5c preferred, not required |
+| 5e | Fine-tuning | linux: noise, low-light frame rate | not started | 5c |
+| 6a | Pan/tilt | to be decided | not started | |
+| 6b | Wi-Fi, audio | probably configuration only | not started | |
+| 6c | Device image | OpenIPC/builder profile | not started | 4, 5b, 6b |
+
+The divinus backend also changes the shared RTSP code (`src/rtsp/`). Look at
+splitting that into its own PR first.
 
 ### Stage 0: lab and tools
 
@@ -419,24 +450,35 @@ attribution remains unqualified.
 Full-range H.264 metadata is a deferred kernel issue, not a divinus
 workaround. Details: `tv-ip862ic/notes/stage-4-divinus.md`.
 
-### Stage 5: 3A and tuning
+### Stage 5: picture quality
 
-- In-kernel AE (sensor exposure/gain + ISP digital gain) and AWB (ISP210
-  statistics -> R/B gains), with the gain-indexed `ISP_ADJ` tables.
-- Tuning file loading (`request_firmware` of a converted `isp_ov9710.cfg`, or a
-  structured binary) plus a control interface.
-- Day/night: light sensor (SAR ADC) + IR-cut + mono mode.
+One topic per sub-stage. **Exit for all of stage 5:** image quality close to
+stock in daylight, indoor light and IR night.
 
-**Ordering correction, 2026-12-27:** qualify IR-cut control before AWB.
-Stock leaves the filter out in a dark room, and that position persists
-into our RAM boot: infrared brightness and pale/purple colour confound
-white-balance judgement. Record the inherited filter position in each AE
-test. Before comparing with stock, prompt the owner to select stock day
-mode and verify the image. No filter GPIO actuation belongs to Stage 5a.
 Prompt the owner before any test requiring lights or live image observation;
 do not start an unattended viewing window before they confirm readiness.
+**Put the filter in its day position before judging colour** (`tools/ircut.c`,
+or divinus at start), and record it: it stays where it was last left, across
+boots. With the filter out, infrared makes the picture pale and purple.
 
-**Exit:** image quality close to stock in daylight, indoor light and IR night.
+### Stage 5a: automatic exposure
+
+**Left to do, after OpenIPC/linux#928 merges:**
+
+1. Merge it into this branch, and reconcile `gm-isp210.c` and `gm-cap020.c`
+   with the AE code.
+2. Removing the sensor while something uses the ISP's controls: #928 dropped the
+   ISP's device node and control handler for this. AE has its own handler, so it
+   needs its own answer. Test with four processes on `/dev/video0` in QEMU
+   (SLUB debugging, lockdep) and on the camera.
+3. `isp_ae_process()` stops AE until the stream restarts after one failed sensor
+   write. Retry on later samples; log the first failure and the recovery. Test
+   with an injected failure that clears by itself.
+4. PR: AE.
+
+**Separate PR, needs nothing:** the H.264 colour range and matrix in
+`gm-mcp200`. First make `TRY_FMT` replace invalid colour values instead of
+returning `-EINVAL`.
 
 **Stage 5a qualified 2026-12-27:** in-kernel source-0 AE, target 70,
 two-frame settling, exposure/gain/limited digital-gain priority and
@@ -457,13 +499,68 @@ changes; OpenIPC/linux#928 remains for the coordinator to merge.
 AWB, denoise, night mode, IR-cut actuation and slower fps remain outside 5a.
 Details: `tv-ip862ic/notes/stage-5a-exposure.md`.
 
+### Stage 5b: IR-cut filter and IR LEDs, by request
+
+**Done 2026-12-29.** GPIO20 is the direction (1 = night) and also switches the
+IR LEDs; GPIO6 powers the filter and must never stay on. A 25 ms pulse is
+enough, 100 ms is used; stock's 2 s isn't needed. divinus goes to day at start
+and switches by `/api/night`; the LEDs can be switched separately.
+- PRs: OpenIPC/divinus#123 (GPIO interface version 2, which this kernel needs)
+  and #124 (`ir_cut_enable_pin`).
+- **Left to do:** repeat the 10-minute stream without the GPIO monitor. Six
+  capture gaps were logged with it running, and not explained.
+- A crash during the pulse leaves GPIO6 on until divinus starts again, as on
+  other divinus boards. To be looked at separately, for all of them.
+
+Details: `tv-ip862ic/notes/stage-5b-ircut.md`.
+
+### Stage 5c: white balance
+
+- AWB from the ISP210's statistics to its R/B gains. The AWB statistics DMA
+  already runs with AE's, into guarded buffers, and isn't read.
+- Standard controls: `V4L2_CID_AUTO_WHITE_BALANCE`, and red/blue balance for
+  manual use. Decide on limits, and what to do with too little light or no
+  neutral area.
+- Day position only. At night the picture will be greyscale (5d).
+- Compare with stock in day mode on the same scene: daylight and lamp light.
+
+**Exit:** a white or grey object looks neutral in daylight and lamp light,
+without drifting or pumping, and the owner accepts it next to stock.
+**PR:** linux, AWB.
+
+### Stage 5d: automatic day/night
+
+- **Light sensor:** SAR ADC, `ftsar_adc010` on stock, `/dev/ftsar_adc010_0_key`
+  or `_dry`. Stock's defaults (1.0.1): threshold 45, offsets 3 and 6. Unknown:
+  which input, whether higher is brighter, and whether the IR LEDs disturb it.
+  No kernel driver yet; an IIO driver is the obvious form. divinus reads
+  `adc_device` as raw integers, majestic uses `/dev/ADC_CH0`: check what fits.
+- **Alternative:** switch on AE's exposure and gain, as OpenIPC/divinus#115 does.
+  Our own IR LEDs can fool it.
+- **Greyscale at night:** divinus's `set_grayscale()` needs a GM8126 version;
+  find the simplest place (ISP saturation, or neutral chroma to the encoder).
+- Hysteresis and a hold time, so that it doesn't flip at dusk.
+
+**Exit:** goes to night and back by itself, once each, as the room gets dark and
+light. **PRs:** linux, ADC; divinus, GM8126 switching and greyscale.
+
+### Stage 5e: fine-tuning
+
+- Noise reduction and sharpness by gain (`ISP_ADJ` tables), and a slower frame
+  rate in the dark (`VBLANK`).
+- Then decide whether tuning from a file is worth it.
+- Optional: all 800 sensor lines instead of the middle 720.
+
 ### Stage 6: board features and packaging
 
-- PTZ: MCU protocol at 0x13 (stock sends relative pan/tilt; see
+- **6a Pan/tilt:** MCU protocol at 0x13 (stock sends relative pan/tilt; see
   `tv-ip862ic/README.md` for the CGI view of it), a small driver or a
-  userspace tool; divinus/ONVIF hook if wanted.
-- Audio (mic/speaker), Wi-Fi (RT5370 USB) already have generic drivers: check.
-- OpenIPC/builder device profile.
+  userspace tool; divinus/ONVIF hook if wanted. The pan is mechanically
+  strained: small moves only.
+- **6b Wi-Fi and audio:** RT5370 USB, and the mic/speaker, already have generic
+  drivers: check.
+- **6c Device image:** OpenIPC/builder profile, with divinus and its
+  configuration for this board.
 
 ## Cross-cutting
 
@@ -492,7 +589,13 @@ Details: `tv-ip862ic/notes/stage-5a-exposure.md`.
 | 1 Data path | research complete; hardware discriminators recorded | Capture frame DMA / ISP statistics DMA established; local-video link strongly supported, needs selector test. Separate sync alone is insufficient: CAP +0x3c source 2 is key. All 24 cfg sections mapped (corrected count), ordered init, statistics sizes, ISP-DMA fallback assessment and Anyka comparison in both Stage 1 notes. No driver changes, hardware access or issue posts. |
 | 2 Sensor + DTS | 24 MHz fixed-day-mode hardware validation complete; WPS deferred | Independent oscillator confirmed with SoC clock gated; CMOS commits moved to side branch. ID/1280x800 BGGR10, controls, full register comparison, standby/error/rebind, Ethernet/MCP200, rear WPS LED and Reset verified; GPIO19 preserved. Owner deferred physical WPS test and unused night-only `0x7e`; see Stage 2 note for sources/validation caveats. |
 | 3a ISP plumbing | M1 and revised M2 passed | Pattern-off mean luma 2.53 -> 17.03 with gain, 50.17 with 4x exposure and 241.93 with flashlight. Live sensor/ISP/source-2 link confirmed. Keep mux 1 and watchdog/clock guards. |
-| 3b First frame | M3 and M4 passed; exposure discriminator records scene light | Owner-confirmed own-gamma still, 300 contiguous frames at 30.011568 fps, 20 restarts and native ten-second DMABUF H.264. Same-boot gain9/32/63 response and six sensor registers match with capture alone / MCP200 idle / encoding. CMA stays 24 MiB. |
+| 3b First frame | OpenIPC/linux#928 open. M3 and M4 passed; exposure discriminator records scene light | Owner-confirmed own-gamma still, 300 contiguous frames at 30.011568 fps, 20 restarts and native ten-second DMABUF H.264. Same-boot gain9/32/63 response and six sensor registers match with capture alone / MCP200 idle / encoding. CMA stays 24 MiB. |
 | 4 divinus | live playback/endurance/reconnect/restart passed; fixed-exposure limitations remain | Separate DMABUF-only native 720p backend; 54,026 frames decoded over 30 minutes, zero capture gaps, two clients, ten reconnects and ten process restarts. 7.57% divinus CPU, RSS 1,596..1,600 KiB, active free CMA 8,532 KiB. Owner confirms smooth video and delay under 0.5 s; muted low-light colour/no automatic adaptation remain Stage 5. Stock recovery passed; AE and full-range VUI decision deferred. |
-| 5 3A/tuning | 5a AE + H.264 range qualified; later tuning pending | Automatic defaults/manual hold/bias, pre-gamma measurements and digital feedback verified. Owner live and stock-day comparisons pass; 12-minute stable settings, 30-minute decode, 20 restarts and failed-stop recovery pass. Quiet flow is gap-free with fixed RSS/CMA and CPU recorded. IR-cut qualification comes before AWB. Startup check/unbind under OpenIPC/linux#928 untouched. |
-| 6 Board/PTZ | not started | |
+| 5a Exposure | qualified on the fork; two fixes and the PR left | Automatic defaults/manual hold/bias, pre-gamma measurements and digital feedback verified. Owner live and stock-day comparisons pass; 12-minute stable settings, 30-minute decode, 20 restarts and failed-stop recovery pass. Quiet flow is gap-free. Left: sensor removal, retry after a failed sensor write. H.264 colour range is a separate PR. |
+| 5b IR-cut, IR LEDs | working from divinus; two PRs open | Pins, levels and pulse length verified on stock and OpenIPC. 13 moves through divinus, right in all 19 pictures checked; 10 minutes at 30 fps. Six unexplained capture gaps with the GPIO monitor running: repeat without it. |
+| 5c White balance | next | Starts once #928 is merged here and 5a is reconciled. |
+| 5d Automatic day/night | not started | Light sensor, greyscale, switching. |
+| 5e Fine-tuning | not started | |
+| 6a Pan/tilt | not started | |
+| 6b Wi-Fi, audio | not started | |
+| 6c Device image | not started | |
