@@ -63,7 +63,7 @@ GPIO numbers are GPIO0 (`0x99400000`) pins unless stated.
 | WPS button | GPIO28, active low; SW1, tall plunger. Input reads held low and reports KEY_WPS_BUTTON (`529`) asserted; no physical press/release was verified. Owner reports an unusable switch and deferred disassembly; mechanical cause is not confirmed | verified asserted input; unknown physical operation/cause | Stage 2 `140109`; owner report; FCC p7 | dts |
 | WPS LED | GPIO22, active low, rear WPS indicator. Linux names: `led-wps`, `LED_FUNCTION_WPS`, `tv-ip862ic:wps`, GPIO line `wps-led` | verified identification/polarity; DTS names corrected | GPIO22-only blink and owner identification described below; Stage 2 | dts |
 | Digital input | GPIO29, active low; line name only, no contact test performed | inferred wiring/polarity | Stock firmware; Stage 2 DTS | dts |
-| IR-cut | GPIO20 direction: **1 = night (filter out), 0 = day (filter in)**, level kept after the move. GPIO6 drive enable, on for 1.9-2.0 s, starting 0.1-0.2 s after GPIO20. **GPIO6 must never remain asserted**; a GPIO keeps its level when the process holding it is killed. Neither is driven by the kernel | verified stock behaviour; OpenIPC actuation untested | Stock register poll with owner listening, 2026-12-29, [stage-5b-ircut.md](stage-5b-ircut.md) | builder |
+| IR-cut | GPIO20 direction: **1 = night (filter out), 0 = day (filter in)**. GPIO6 drive enable: stock pulses it for 1.9-2.0 s, but 25 ms was enough in every try (100 ms: 6 of 6). **GPIO6 must never remain asserted**; a GPIO keeps its level when the process holding it is killed, and a watchdog reset turns it off. Not driven by the kernel | verified on stock and OpenIPC | [stage-5b-ircut.md](stage-5b-ircut.md), 2026-12-29 | builder |
 | Inherited IR-cut position | Stock moves the filter out in darkness; it remains out across RAM boot into OpenIPC. The owner observes stock night mode in this room even during daytime, with pale/purple OpenIPC colour and extra infrared brightness, including Stage 5a Step 1 images. Record the inherited position in every AE test; ask the owner to select stock day mode before stock image comparisons. Do not actuate GPIOs here. IR-cut qualification precedes AWB | owner-observed position/persistence/colour effect; no OpenIPC actuation or optical measurement | Owner report 2026-12-27; [Stage 5a](stage-5a-exposure.md) | builder, later |
 | **GPIO19** | Active-low peripheral control, target unknown (reset/HOLD not established). **Driving low hard-hangs the board.** Reserve it and preserve its mux; it remained input-high | verified hang and Stage 2 input-high; unknown target | [Boot-loop debugging](openipc-uboot-coexist/README.md); Stage 2 | dts (reserved) |
 | Pin mux | Board DTS writes PMU `+0x60` value `0x00015000` with **mask `0x0003fe00`**, configuring GPIO22/27/28/29 only. Preserve GPIO19 `[2:0]`, GPIO20 `[5:3]`, and GPIO6 at PMU `+0x50[11:10]`. Do not copy the wider stock `0x0003fe3f` mask or a whole-word write | verified fields/readback; LED/Reset operation verified, WPS physical operation unverified | GM8126 PMU fields; Stage 2; board DTS | dts |
@@ -72,7 +72,7 @@ GPIO numbers are GPIO0 (`0x99400000`) pins unless stated.
 | Sensor reset / power-down | No wiring identified; stock initialization uses software reset. No reset/PWDN GPIO is invented | unknown wiring; observed software reset | Stock run trace; Stage 2; FCC photos | dts (left out) |
 | SD card detect | Sense differs between GM8126 boards; this DTS polls with `broken-cd` instead of assuming polarity | observed differences; verified polling/enumeration here | OpenIPC/ipctool#321; Stage 2 | dts |
 | Light sensor | SAR ADC (`ftsar_adc010` on stock), sampled about every 0.5 s; channel, scale, direction and thresholds not established | observed stock interface; unknown calibration | Stock firmware | builder |
-| IR LEDs | On sensor board. On and off together with GPIO20, with no other GPIO0-2 change, so GPIO20 most likely enables them too | observed correlation; inferred wiring | FCC p4-5; stock register poll with owner watching, 2026-12-29 | builder |
+| IR LEDs | On sensor board. On while GPIO20 is 1, whatever the filter position; GPIO20 without GPIO6 switches them without moving the filter | verified on OpenIPC, owner watching | [stage-5b-ircut.md](stage-5b-ircut.md), 2026-12-29 | builder |
 | PTZ controller | i2c0 `0x13` on PT2022W; stock command register `0x00`; both steppers driven through ULN2803A; pan and tilt limit connectors. No kernel node/binding or motor test added | observed address/stock interface and board components | I2C scan/stock firmware; FCC p2 | builder, later |
 | Base LEDs | Two LEDs beside PTZ controller; association with its register `0x3b` bits 0/2 remains inferred, not confused with GPIO22 | observed LEDs; inferred register assignment | Stock firmware; FCC p2 | builder, later |
 | Audio | Internal SoC ADDA300 route, microphone on PT2022D, jack on base. Stock PMU `+0x6c[26]=0`, `+0x9c[23:22]=3`, `+0x98[18]=1` support internal/single-ended DTS defaults. OpenIPC record/playback not tested | verified stock microphone; observed routing audit; unknown OpenIPC live result | Stock check; [stock PMU](ramboot-2026-12-20/pmu-sdc-stock.txt); FCC p1-2, p7-8 | dts |
@@ -145,9 +145,9 @@ These are background addresses/observations, not permission for raw probing.
   - [ ] OpenIPC live audio record/playback.
 
 **Builder profile:**
-- [ ] IR LED control.
+- [x] IR LED control: GPIO20.
 - [ ] Light sensor channel, direction and day/night thresholds.
-- [ ] IR-cut pulse tested under OpenIPC.
+- [x] IR-cut pulse tested under OpenIPC.
 - [ ] Wi-Fi with RT5370 tested under OpenIPC.
 - [ ] Production flash layout (this unit has a dual-boot layout others will not).
 

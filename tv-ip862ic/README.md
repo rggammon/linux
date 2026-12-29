@@ -44,6 +44,7 @@ Tools:
 | `ouboot-ram.py`, `ramboot.py` | Catch U-Boot and RAM-boot a kernel/initramfs over TFTP |
 | `oipcshell.py`, `oipcssh.py` | Drive an OpenIPC shell over serial / SSH |
 | `camlib.py`, `camtelnet.py`, `onvif.py` | Stock firmware: digest-auth HTTP, RTSP, Telnet shell, ONVIF SOAP |
+| `ircut.c` | Move the IR-cut filter or switch the IR LEDs from OpenIPC (RAM boot only); static ARM build |
 | `stock-checks.py` | Stock health check: Wi-Fi scan, mic level, IR-cut |
 | `collect-isp210.py` | Dump stock ISP/sensor/capture state (read-only) |
 | `unpack-update.py` | Unpack a decrypted vendor `update` image (kernel, initramfs, cramfs) |
