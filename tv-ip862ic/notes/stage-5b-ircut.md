@@ -47,13 +47,21 @@ owner listening and watching. Position checked with pictures: mean U is about
 - **A reset turns both off.** After stock's reboot and after a watchdog reset,
   U-Boot reads GPIO0 direction `0x0000c000`: GPIO6 and GPIO20 are inputs.
 
-## For divinus
+## divinus, tested 2026-12-29
 
-- A direction + enable mode is needed: `ir_cut_pin1`/`ir_cut_pin2` pulse one pin
-  per direction. Its pulse limit (`pin_switch_delay_us` up to 1000, in units of
-  100 us) is 100 ms, which is enough.
-- Leave the direction pin at its level after the pulse: it is the LED switch.
-- Turn the enable off at start. A GPIO keeps its level after the process holding
-  it is killed (checked on GPIO22), so a crash during the pulse leaves it on.
-- Our kernel has no version 1 GPIO character device; divinus needs version 2:
-  OpenIPC/divinus#123.
+divinus `51ca206` on kernel `16bd81d0ae53`, configuration as in divinus
+`res/gm8126.yaml`: `ir_cut_pin1: 20`, `ir_cut_enable_pin: 6` (new),
+`ir_led_pin: 20`, `pin_switch_delay_us: 1000` (the unit is 100 us, so 0.1 s).
+
+- 13 moves by `/api/night` and at start, GPIO6 on for 0.100-0.102 s each. The
+  position was right in all 19 frames checked from the RTSP stream.
+- `irled` switches the LEDs without moving the filter.
+- Started with the filter at night, after SIGKILL and after a normal stop: it
+  goes to day. In QEMU, a GPIO6 left on goes off before the first move.
+- 17,997 frames decoded in 10 minutes, 8.8% CPU, RSS 1.6 MB. **6 capture
+  sequence gaps were logged and not explained.** The GPIO monitor polled every
+  1 ms during the run, which is the likely cause; repeat without it.
+- `irled` in the API answer can be stale after a move, as the pin is shared.
+
+PRs: OpenIPC/divinus#123 (GPIO version 2) and OpenIPC/divinus#124 (enable pin).
+Not done: automatic day/night, greyscale, the light sensor.
