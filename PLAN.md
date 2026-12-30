@@ -260,7 +260,7 @@ State on 2026-12-29. "Fork" means done and tested, but not sent.
 | 1 | Data path research | none | done | |
 | 2 | Board DTS, OV9710 | OpenIPC/linux#856 | merged | |
 | 3 | ISP210, capture link, first picture | OpenIPC/linux#928 | open, requested fix pushed | review |
-| 4 | Streaming | divinus: GM8126 backend, minimal | fork, to be trimmed | #928; best after divinus#123 and #124 |
+| 4 | Streaming | divinus: UYVY in the generic V4L2 backend of OpenIPC/divinus#72 | tried in QEMU | #928 and divinus#72 |
 | 4 | Shared RTSP code | divinus: small fixes; queues per viewer, if wanted | fork, to be split | nothing |
 | 5a | Automatic exposure | linux: AE in `gm-isp210` | fork, two fixes left | #928 |
 | 5a | H.264 colour range | linux: `gm-mcp200` | fork, one fix left | nothing |
@@ -454,20 +454,37 @@ workaround. Details: `tv-ip862ic/notes/stage-4-divinus.md`.
 
 **Preparing the PRs (after OpenIPC/linux#928 merges):**
 
-1. **GM8126 backend, minimal.** `gm8126_hal.c`, `gm8126_v4l2.c` and the platform
-   hooks in `media.c`, `main.c` and `hal/support.*`. Send through divinus's
-   normal RTSP code (`rtsp_create()`, `save_video_stream()` as for other chips).
-   Look at dropping, unless a test shows they're needed: the exposure command
-   line (AE does it now), the 501 answer for most web requests, the strict
-   configuration check, and the weak stack guard (only our static build needs it).
+0. **Use the generic V4L2 backend, not our own (researched 2026-12-29).**
+   OpenIPC/divinus#72 (difanz, for the FH8626) does what our backend does: one
+   capture node, M2M encoders, DMABUF between them, devices found by what they
+   can do. It also brings audio, snapshots, OSD and MP4, and uses divinus's
+   normal RTSP code. OpenIPC/divinus#102 (Ingenic T23) is a separate one, for a
+   media-controller pipeline. master only has the Anyka one.
+   - #72 takes NV12 only; our capture and encoder are UYVY only. With about 45
+     changed lines (fork branch `v4l2-uyvy`) it streams from our kernel in QEMU:
+     131 frames of H.264, decoded without errors, input shared.
+   - It asks for 4 coded buffers; with 24 MiB of CMA only 2 fit.
+   - Its greyscale uses `V4L2_CID_COLORFX` or `V4L2_CID_SATURATION` on the
+     capture node: offer one of them from the ISP driver in 5d.
+   - The maintainer (wberube, alone on the project) asked in #102 for PRs that
+     touch one component, HALs separate from shared code, and MIT licences.
+   - Next: try it on the camera. Then, with the owner's go-ahead, report the
+     result on #72 and offer the UYVY change to its author.
+1. **Fallback, if #72 stalls: our own backend, minimal.** `gm8126_hal.c`,
+   `gm8126_v4l2.c` and the platform hooks in `media.c`, `main.c` and
+   `hal/support.*`. Send through divinus's normal RTSP code (`rtsp_create()`,
+   `save_video_stream()` as for other chips). Drop the exposure command line, the
+   501 answer for most web requests, the strict configuration check and the weak
+   stack guard, unless a test shows they're needed.
 2. **Test that before sending it:** 30 minutes with two viewers, reconnects and
    restarts as in stage 4, plus one deliberately slow viewer. Record what the
    slow one does to capture gaps and to the other viewer.
 3. **Shared fixes, own PR:** `rtsp_finish()` frees the connection list before the
    threads end; `__connection_list_add()` resets the wrong pointer on error; the
    list is read without its lock before `select()`. Check them against
-   OpenIPC/divinus#50 and #119, and test on their own.
-4. **Queues per viewer, own PR, only if step 2 shows a need or OpenIPC wants it:**
+   OpenIPC/divinus#50, #99 and #119, and test on their own.
+4. **Queues per viewer: keep on the fork.** Offer them only if step 2 shows a
+   need; the maintainer finds RTSP rewrites a burden (#102). If so:
    non-blocking sends, drop until the next keyframe, keyframe on connect. For all
    cameras, not a GM8126 mode.
 
