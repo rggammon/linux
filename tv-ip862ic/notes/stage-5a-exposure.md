@@ -1,5 +1,33 @@
 # Stage 5a: automatic exposure and H.264 colour range
 
+## Rewrite for upstream, 2026-12-30
+
+The driver was rewritten on top of the merged OpenIPC/linux#928 (branch
+`grainmedia/gm8126-isp210-ae`, `f61ad362c`). What differs from the first
+version below is listed in `PLAN.md`, stage 5a. The measurements below
+(windows, tap, layout, two frames of delay) still hold and are used as is.
+
+Camera, RAM boot, private `~/camlogs/bbt-20261230-131609` and `~/camlogs/ae1`:
+
+- 10 x 60 frames at 30.012 fps, 1000 frames while switching controls, 2 x 150
+  at the end: no gaps. 1.2 fps and 300 frames into the encoder pass.
+- From 20 lines at gain 0 to the target (824 lines, gain 40) in about 1.4 s;
+  from everything at its maximum in under 1 s. Then it holds.
+- Lens covered for about 5 s: mean luma 0, a peak of 193, and steady within half
+  a second. A bright light on and off: the same, no pumping.
+- Four processes on `/dev/video0`, a running stream, and 20 sensor unbinds: clean.
+- 30 minutes of divinus (OpenIPC/divinus#72 with UYVY, 6 raw buffers) with two
+  viewers, filter in, daylight: 54,003 frames each, no decode errors, 15-18% CPU
+  in total, RSS 1.5 MB, free CMA 4.7 MB, all constant. One frame is missing every
+  73 s: divinus caps the sensor's 30.014 fps at the configured 30. This was the
+  daylight run stage 4 still owed.
+
+QEMU (SLUB debugging, lockdep): the same race, events left open over unbinding
+the sensor and the ISP, unbind while streaming, OV7725 board, and three injected
+sensor write failures (it retries once a second and then settles).
+
+## First version
+
 Work started 2026-12-26, qualified 2026-12-27. **Automatic exposure and
 gain are on by default; H.264 range/matrix signalling is qualified.**
 White balance, denoise, night mode, IR-cut and frame-rate changes are

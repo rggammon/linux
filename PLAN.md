@@ -252,20 +252,20 @@ and, where it makes sense, a small PR. Update this plan's status table at the en
 
 ### Stages and PRs
 
-State on 2026-12-29. "Fork" means done and tested, but not sent.
+State on 2026-12-30. "Fork" means done and tested, but not sent.
 
 | Stage | Topic | PRs | State | Waits for |
 |---|---|---|---|---|
 | 0 | Lab, SD, watchdog | OpenIPC/linux#770, #837 | merged | |
 | 1 | Data path research | none | done | |
 | 2 | Board DTS, OV9710 | OpenIPC/linux#856 | merged | |
-| 3 | ISP210, capture link, first picture | OpenIPC/linux#928 | open, requested fix pushed | review |
-| 4 | Streaming | divinus: UYVY in the generic V4L2 backend of OpenIPC/divinus#72 | works on the camera | #928 and divinus#72 |
+| 3 | ISP210, capture link, first picture | OpenIPC/linux#928 | merged | |
+| 4 | Streaming | divinus: UYVY in the generic V4L2 backend of OpenIPC/divinus#72 | works on the camera | divinus#72 |
 | 4 | Shared RTSP code | divinus: small fixes; queues per viewer, if wanted | fork, to be split | nothing |
-| 5a | Automatic exposure | linux: AE in `gm-isp210` | fork, two fixes left | #928 |
+| 5a | Automatic exposure | linux: AE in `gm-isp210` | tested on the camera, PR ready to send | approval |
 | 5a | H.264 colour range | linux: `gm-mcp200` | fork, one fix left | nothing |
 | 5b | IR-cut and IR LEDs by request | OpenIPC/divinus#123, #124 | open | review |
-| 5c | White balance | linux: AWB in `gm-isp210` | next | 5a on top of #928 |
+| 5c | White balance | linux: AWB in `gm-isp210` | next | |
 | 5d | Automatic day/night | linux: SAR ADC; divinus: switching, greyscale | not started | 5c preferred, not required |
 | 5e | Fine-tuning | linux: noise, low-light frame rate | not started | 5c |
 | 6a | Pan/tilt | to be decided | not started | |
@@ -508,18 +508,19 @@ boots. With the filter out, infrared makes the picture pale and purple.
 
 ### Stage 5a: automatic exposure
 
-**Left to do, after OpenIPC/linux#928 merges:**
+**Rewritten on upstream's driver, 2026-12-30** (branch
+`grainmedia/gm8126-isp210-ae`, half the size of the qualified version):
 
-1. Merge it into this branch, and reconcile `gm-isp210.c` and `gm-cap020.c`
-   with the AE code.
-2. Removing the sensor while something uses the ISP's controls: #928 dropped the
-   ISP's device node and control handler for this. AE has its own handler, so it
-   needs its own answer. Test with four processes on `/dev/video0` in QEMU
-   (SLUB debugging, lockdep) and on the camera.
-3. `isp_ae_process()` stops AE until the stream restarts after one failed sensor
-   write. Retry on later samples; log the first failure and the recovery. Test
-   with an injected failure that clears by itself.
-4. PR: AE.
+- One threaded interrupt instead of two interrupts and a worker. No guard bytes,
+  snapshots, counters or `log_status`; those were for bring-up.
+- The sensor's own controls are the record of what is set, so a failed write
+  can't leave it wrong. AE tries again after about a second.
+- Its control handler lives from the sensor's bind to its unbind and shares the
+  sensor's lock. With separate locks, lockdep found an inversion.
+- Dropped: the exposure bias control, and slower steps on clipped scenes. Digital
+  gain now belongs to automatic gain, and also fills the steps of the sensor's.
+- Added: the mains frequency control (off, 50, 60 Hz). OpenIPC/divinus#72 sets it.
+- QEMU and camera results are in `tv-ip862ic/notes/stage-5a-exposure.md`.
 
 **Separate PR, needs nothing:** the H.264 colour range and matrix in
 `gm-mcp200`. First make `TRY_FMT` replace invalid colour values instead of
@@ -540,7 +541,7 @@ accepts similar brightness. Quiet streaming has zero capture gaps,
 10.06% total/6.98% divinus CPU and fixed RSS/CMA; the diagnostic-heavy
 run's capture gaps and bounded 264-KiB heap watermark are reported, not hidden.
 Stock recovery passes. No sensor/DTS/binding, startup-check or unbind
-changes; OpenIPC/linux#928 remains for the coordinator to merge.
+changes.
 AWB, denoise, night mode, IR-cut actuation and slower fps remain outside 5a.
 Details: `tv-ip862ic/notes/stage-5a-exposure.md`.
 
@@ -634,11 +635,11 @@ light. **PRs:** linux, ADC; divinus, GM8126 switching and greyscale.
 | 1 Data path | research complete; hardware discriminators recorded | Capture frame DMA / ISP statistics DMA established; local-video link strongly supported, needs selector test. Separate sync alone is insufficient: CAP +0x3c source 2 is key. All 24 cfg sections mapped (corrected count), ordered init, statistics sizes, ISP-DMA fallback assessment and Anyka comparison in both Stage 1 notes. No driver changes, hardware access or issue posts. |
 | 2 Sensor + DTS | 24 MHz fixed-day-mode hardware validation complete; WPS deferred | Independent oscillator confirmed with SoC clock gated; CMOS commits moved to side branch. ID/1280x800 BGGR10, controls, full register comparison, standby/error/rebind, Ethernet/MCP200, rear WPS LED and Reset verified; GPIO19 preserved. Owner deferred physical WPS test and unused night-only `0x7e`; see Stage 2 note for sources/validation caveats. |
 | 3a ISP plumbing | M1 and revised M2 passed | Pattern-off mean luma 2.53 -> 17.03 with gain, 50.17 with 4x exposure and 241.93 with flashlight. Live sensor/ISP/source-2 link confirmed. Keep mux 1 and watchdog/clock guards. |
-| 3b First frame | OpenIPC/linux#928 open. M3 and M4 passed; exposure discriminator records scene light | Owner-confirmed own-gamma still, 300 contiguous frames at 30.011568 fps, 20 restarts and native ten-second DMABUF H.264. Same-boot gain9/32/63 response and six sensor registers match with capture alone / MCP200 idle / encoding. CMA stays 24 MiB. |
+| 3b First frame | OpenIPC/linux#928 merged. M3 and M4 passed; exposure discriminator records scene light | Owner-confirmed own-gamma still, 300 contiguous frames at 30.011568 fps, 20 restarts and native ten-second DMABUF H.264. Same-boot gain9/32/63 response and six sensor registers match with capture alone / MCP200 idle / encoding. CMA stays 24 MiB. |
 | 4 divinus | live playback/endurance/reconnect/restart passed; fixed-exposure limitations remain | Separate DMABUF-only native 720p backend; 54,026 frames decoded over 30 minutes, zero capture gaps, two clients, ten reconnects and ten process restarts. 7.57% divinus CPU, RSS 1,596..1,600 KiB, active free CMA 8,532 KiB. Owner confirms smooth video and delay under 0.5 s; muted low-light colour/no automatic adaptation remain Stage 5. Stock recovery passed; AE and full-range VUI decision deferred. |
-| 5a Exposure | qualified on the fork; two fixes and the PR left | Automatic defaults/manual hold/bias, pre-gamma measurements and digital feedback verified. Owner live and stock-day comparisons pass; 12-minute stable settings, 30-minute decode, 20 restarts and failed-stop recovery pass. Quiet flow is gap-free. Left: sensor removal, retry after a failed sensor write. H.264 colour range is a separate PR. |
+| 5a Exposure | rewritten on upstream's driver and tested; PR left | Automatic defaults/manual hold/bias, pre-gamma measurements and digital feedback verified. Owner live and stock-day comparisons pass; 12-minute stable settings, 30-minute decode, 20 restarts and failed-stop recovery pass. Quiet flow is gap-free. These are the first version's; the rewrite's are in the note. H.264 colour range is a separate PR. |
 | 5b IR-cut, IR LEDs | working from divinus; two PRs open | Pins, levels and pulse length verified on stock and OpenIPC. 13 moves through divinus, right in all 19 pictures checked; 10 minutes at 30 fps. Six unexplained capture gaps with the GPIO monitor running: repeat without it. |
-| 5c White balance | next | Starts once #928 is merged here and 5a is reconciled. |
+| 5c White balance | next | The AWB statistics already run with AE's, into one unused buffer: give them two. |
 | 5d Automatic day/night | not started | Light sensor, greyscale, switching. |
 | 5e Fine-tuning | not started | |
 | 6a Pan/tilt | not started | |
