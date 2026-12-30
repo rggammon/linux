@@ -260,7 +260,7 @@ State on 2026-12-29. "Fork" means done and tested, but not sent.
 | 1 | Data path research | none | done | |
 | 2 | Board DTS, OV9710 | OpenIPC/linux#856 | merged | |
 | 3 | ISP210, capture link, first picture | OpenIPC/linux#928 | open, requested fix pushed | review |
-| 4 | Streaming | divinus: UYVY in the generic V4L2 backend of OpenIPC/divinus#72 | tried in QEMU | #928 and divinus#72 |
+| 4 | Streaming | divinus: UYVY in the generic V4L2 backend of OpenIPC/divinus#72 | works on the camera | #928 and divinus#72 |
 | 4 | Shared RTSP code | divinus: small fixes; queues per viewer, if wanted | fork, to be split | nothing |
 | 5a | Automatic exposure | linux: AE in `gm-isp210` | fork, two fixes left | #928 |
 | 5a | H.264 colour range | linux: `gm-mcp200` | fork, one fix left | nothing |
@@ -460,16 +460,25 @@ workaround. Details: `tv-ip862ic/notes/stage-4-divinus.md`.
    can do. It also brings audio, snapshots, OSD and MP4, and uses divinus's
    normal RTSP code. OpenIPC/divinus#102 (Ingenic T23) is a separate one, for a
    media-controller pipeline. master only has the Anyka one.
-   - #72 takes NV12 only; our capture and encoder are UYVY only. With about 45
-     changed lines (fork branch `v4l2-uyvy`) it streams from our kernel in QEMU:
-     131 frames of H.264, decoded without errors, input shared.
-   - It asks for 4 coded buffers; with 24 MiB of CMA only 2 fit.
+   - #72 takes NV12 only; our capture and encoder are UYVY only. About 50
+     changed lines (fork branch `v4l2-uyvy`) make it work on the camera.
+   - **Camera results:** 10 restarts, 10 connections (1.3 s to the first picture),
+     10.5% CPU, RSS 1.5 MB. With #72's 4 raw buffers it lost 6% of the frames at
+     1 Mbit/s with two viewers, and up to 19% at 4 Mbit/s: encoding and sending
+     takes up to 50 ms, and it gives the raw buffer back after sending, so
+     `gm-cap020` runs dry and loses two frames to restart. **With 6 raw and 2
+     coded buffers: no gaps** in 30 s runs with one and two viewers at 4 Mbit/s,
+     and 4.7 MB of CMA left. Our own backend with its queues lost 2 frames in
+     two of those runs.
+   - A viewer that hardly reads costs the others one pause of about 1 s, with
+     divinus's normal RTSP code. So the queues aren't needed.
+   - Still to do: 30 minutes, in daylight, with the final numbers.
    - Its greyscale uses `V4L2_CID_COLORFX` or `V4L2_CID_SATURATION` on the
      capture node: offer one of them from the ISP driver in 5d.
    - The maintainer (wberube, alone on the project) asked in #102 for PRs that
      touch one component, HALs separate from shared code, and MIT licences.
-   - Next: try it on the camera. Then, with the owner's go-ahead, report the
-     result on #72 and offer the UYVY change to its author.
+   - Next, with the owner's go-ahead: report the result on #72 and offer the
+     change to its author.
 1. **Fallback, if #72 stalls: our own backend, minimal.** `gm8126_hal.c`,
    `gm8126_v4l2.c` and the platform hooks in `media.c`, `main.c` and
    `hal/support.*`. Send through divinus's normal RTSP code (`rtsp_create()`,
@@ -483,10 +492,8 @@ workaround. Details: `tv-ip862ic/notes/stage-4-divinus.md`.
    threads end; `__connection_list_add()` resets the wrong pointer on error; the
    list is read without its lock before `select()`. Check them against
    OpenIPC/divinus#50, #99 and #119, and test on their own.
-4. **Queues per viewer: keep on the fork.** Offer them only if step 2 shows a
-   need; the maintainer finds RTSP rewrites a burden (#102). If so:
-   non-blocking sends, drop until the next keyframe, keyframe on connect. For all
-   cameras, not a GM8126 mode.
+4. **Queues per viewer: dropped.** The test above shows no need, and the
+   maintainer finds RTSP rewrites a burden (#102).
 
 ### Stage 5: picture quality
 
