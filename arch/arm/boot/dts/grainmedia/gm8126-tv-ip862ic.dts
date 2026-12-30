@@ -20,7 +20,7 @@
 		stdout-path = "serial0:115200n8";
 	};
 
-	/* The sensor-board oscillator is independent of the SoC CMOS output. */
+	/* an oscillator next to the sensor, not the SoC's clock output */
 	sensor_clk: clock-sensor {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
@@ -99,6 +99,7 @@
 };
 
 &cap0 {
+	/* the pads are the sensor's */
 	/delete-property/ pinctrl-names;
 	/delete-property/ pinctrl-0;
 	status = "okay";
@@ -115,6 +116,10 @@
 };
 
 &gpio0 {
+	/*
+	 * 19 resets something on the board: driven low, the board hangs
+	 * until the watchdog resets it.
+	 */
 	pinctrl-names = "default";
 	pinctrl-0 = <&board_gpio_pins>;
 	gpio-reserved-ranges = <19 1>;
@@ -132,7 +137,7 @@
 &i2c0 {
 	status = "okay";
 
-	/* The unbound PTZ controller is at 0x13; no DT binding exists yet. */
+	/* the pan/tilt controller is at 0x13 */
 	camera@30 {
 		compatible = "ovti,ov9710";
 		reg = <0x30>;
@@ -189,12 +194,16 @@
 
 &pinctrl {
 	board_gpio_pins: board-gpio-pins {
-		/* LED and buttons/DI only: do not mux GPIO0[19] or either IR-cut pin. */
+		/* GPIO0 22 and 27-29; the pads of 19 and the IR-cut's 20 stay as they are */
 		pinctrl-single,bits = <0x1c 0x00015000 0x0003fe00>;
 	};
 
 	sensor_input_pins: sensor-input-pins {
-		/* Stock routes these pads through CAP0/CAP1, not Bayer mux 2. */
+		/*
+		 * The vendor firmware leaves the sensor's pads on CAP0/CAP1 (1),
+		 * not on the data sheet's Bayer function (2). The ISP gets its
+		 * input either way; capture takes its clock from CAP0_CLK.
+		 */
 		pinctrl-single,bits =
 			<0x10 0x55555500 0xffffff00>,
 			<0x14 0x00550000 0x00ff0000>;

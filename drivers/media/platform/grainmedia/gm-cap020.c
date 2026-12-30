@@ -5,8 +5,9 @@
  * Each frame is described by a list of words in memory: the status the unit
  * writes, DMA addresses, register updates and the next list. The unit takes
  * the list its head register names at each frame start and moves on to the
- * next. The list protocol and write order were observed on a camera's
- * driver; the main register map is documented in GM8126 rev 0.4 chapter 19.
+ * next. The lists and the order of the writes were observed on a camera's own
+ * driver; the GM8125/GM8126/GM8128 data sheet (rev 0.4, chapter 19) describes
+ * most of the registers.
  *
  * A list whose path is off and which names itself keeps the chain alive.
  * There are two of these: buffers are entered from the one the chain rests
@@ -40,6 +41,7 @@
 #define   CLKSEL_CAP0_INTERNAL	(2 << 20)
 #define CAP_SENSOR_MS		100
 #define CAP_FPS			30
+#define CAP_STOP_MS		100
 
 #define CAP_CTRL		0x000
 #define   CTRL_BASE		0x10328000
@@ -87,7 +89,10 @@
 #define CAP_MIN_H		32
 #define CAP_IN_W		640
 #define CAP_IN_H		480
-#define CAP_ISP_SOURCE		0x8180
+#define CAP_ISP_W		1280
+#define CAP_ISP_H		720
+#define CAP_SOURCE_PORT		0x4140	/* both paths from the video port */
+#define CAP_SOURCE_ISP		0x8180	/* both paths from the local video bus */
 #define CAP_BUFS		VB2_MAX_FRAME
 /* three idle lists before the buffers' */
 #define LIST_REST0		0
@@ -114,7 +119,7 @@ struct cap_dev {
 	struct v4l2_mbus_framefmt input;
 	bool isp_input;
 	bool upstream_running;
-	bool streaming;
+	bool disconnected;
 	u32 path_source;
 	struct video_device vdev;
 	struct vb2_queue queue;
@@ -134,6 +139,8 @@ struct cap_dev {
 	bool entered;			/* it leads to the first linked one */
 	bool stalled;			/* at rest with buffers linked */
 	u32 sequence;
+	ktime_t frame_start;
+	s64 frame_ms;			/* between the last two frame starts */
 };
 
 static u32 cap_input_size(struct cap_dev *cap)
@@ -235,8 +242,12 @@ static void cap_link(struct cap_dev *cap, struct cap_buffer *buf)
 static void cap_frame(struct cap_dev *cap)
 {
 	const u32 head = readl(cap->base + CAP_LIST1) << 2;
+	const ktime_t now = ktime_get();
 	struct cap_buffer *buf, *tmp;
 	bool first_done = false;
+
+	cap->frame_ms = ktime_ms_delta(now, cap->frame_start);
+	cap->frame_start = now;
 
 	list_for_each_entry_safe(buf, tmp, &cap->linked, node) {
 		__le32 status = READ_ONCE(cap_list(cap, buf->list)[0]);
@@ -424,7 +435,7 @@ static int cap_start_upstream(struct cap_dev *cap)
 	cap->upstream_running = true;
 	if (!cap->isp_input)
 		msleep(CAP_SENSOR_MS);
-	/* ISP stream-on verifies its live counter and sizes before returning. */
+	/* the ISP returns from its stream-on only once frames arrive */
 	return cap_sensor_clock(cap, true);
 }
 
@@ -457,6 +468,8 @@ static int cap_start_streaming(struct vb2_queue *q, unsigned int count)
 	}
 
 	cap->sequence = 0;
+	cap->frame_start = ktime_get();
+	cap->frame_ms = 0;
 	cap->rest = LIST_REST0;
 	cap->entered = false;
 	cap->stalled = false;
@@ -503,7 +516,6 @@ static int cap_start_streaming(struct vb2_queue *q, unsigned int count)
 	}
 	writel(MASK_USED, cap->base + CAP_MASK);
 	writel(CTRL_ENABLE | CTRL_BASE, cap->base + CAP_CTRL);
-	cap->streaming = true;
 	return 0;
 
 err_hardware:
@@ -537,26 +549,22 @@ static void cap_stop_streaming(struct vb2_queue *q)
 {
 	struct cap_dev *cap = vb2_get_drv_priv(q);
 
-	/* Disconnect can stop hardware before vb2's eventual stream-off. */
-	if (!cap->streaming)
-		return;
-	cap->streaming = false;
 	writel(0xffffffff, cap->base + CAP_MASK);
 	writel(CTRL_BASE, cap->base + CAP_CTRL);
 	synchronize_irq(platform_get_irq(to_platform_device(cap->dev), 0));
-	/* the frame under way is over before the buffers go back */
-	msleep(100);
+	/*
+	 * The frame under way is over before the buffers go back. It is the
+	 * second at the earliest, so its length is known.
+	 */
+	msleep(max_t(s64, CAP_STOP_MS, cap->frame_ms + cap->frame_ms / 8));
 	writel(RESET_GO, cap->base + CAP_RESET);
 	if (cap_sensor_clock(cap, false)) {
 		dev_err(cap->dev, "safe clock restore failed; upstream retained\n");
-		vb2_queue_error(q);
 	} else if (cap->upstream_running) {
 		int ret = v4l2_subdev_call(cap->sensor, video, s_stream, 0);
 
-		if (ret && ret != -ENOIOCTLCMD) {
+		if (ret && ret != -ENOIOCTLCMD)
 			dev_err(cap->dev, "upstream stop failed: %d\n", ret);
-			vb2_queue_error(q);
-		}
 		cap->upstream_running = false;
 	}
 	video_device_pipeline_stop(&cap->vdev);
@@ -703,7 +711,7 @@ static int cap_open(struct file *file)
 	int ret;
 
 	mutex_lock(&cap->lock);
-	if (!cap->sensor) {
+	if (!cap->sensor || cap->disconnected) {
 		mutex_unlock(&cap->lock);
 		return -ENOLINK;
 	}
@@ -727,7 +735,7 @@ static int cap_release(struct file *file)
 	mutex_lock(&cap->lock);
 	last = v4l2_fh_is_singular_file(file);
 	_vb2_fop_release(file, NULL);
-	if (last && cap->sensor)
+	if (last && !cap->disconnected)
 		v4l2_subdev_call(cap->sensor, core, s_power, 0);
 	mutex_unlock(&cap->lock);
 	return 0;
@@ -783,7 +791,7 @@ static int cap_bound(struct v4l2_async_notifier *notifier,
 	cap->isp_input = sd->entity.function == MEDIA_ENT_F_PROC_VIDEO_ISP;
 	if (cap->isp_input && !cap->pmu)
 		return dev_err_probe(cap->dev, -EINVAL, "ISP route needs PMU\n");
-	cap->path_source = cap->isp_input ? CAP_ISP_SOURCE : 0x4140;
+	cap->path_source = cap->isp_input ? CAP_SOURCE_ISP : CAP_SOURCE_PORT;
 	cap->sensor_pad = pad;
 	cap->sensor = sd;
 	return 0;
@@ -807,17 +815,24 @@ static int cap_complete(struct v4l2_async_notifier *notifier)
 	};
 	int ret;
 
+	/* a video device can't be registered twice */
+	if (cap->disconnected) {
+		dev_warn(cap->dev, "%s is back: rebind this driver to use it\n",
+			 cap->sensor->name);
+		return 0;
+	}
+
 	fmt.pad = cap->sensor_pad;
 	ival.pad = cap->sensor_pad;
 	if (cap->isp_input) {
-		fmt.format.width = 1280;
-		fmt.format.height = 720;
+		fmt.format.width = CAP_ISP_W;
+		fmt.format.height = CAP_ISP_H;
 	}
 	ret = v4l2_subdev_call_state_active(cap->sensor, pad, set_fmt, &fmt);
 	if (ret)
 		return dev_err_probe(cap->dev, ret, "sensor format\n");
-	if (fmt.format.width != (cap->isp_input ? 1280 : CAP_IN_W) ||
-	    fmt.format.height != (cap->isp_input ? 720 : CAP_IN_H) ||
+	if (fmt.format.width != (cap->isp_input ? CAP_ISP_W : CAP_IN_W) ||
+	    fmt.format.height != (cap->isp_input ? CAP_ISP_H : CAP_IN_H) ||
 	    fmt.format.code != MEDIA_BUS_FMT_UYVY8_2X8)
 		return dev_err_probe(cap->dev, -EINVAL,
 				     "sensor gives %ux%u, code %x\n",
@@ -854,13 +869,34 @@ unregister_video:
 	return ret;
 }
 
+static void cap_disconnect(struct cap_dev *cap)
+{
+	struct v4l2_fh *fh;
+
+	if (!video_is_registered(&cap->vdev))
+		return;
+	/* from here on, opening fails and closing leaves the sensor alone */
+	mutex_lock(&cap->lock);
+	cap->disconnected = true;
+	mutex_unlock(&cap->lock);
+	/* this also stops streaming, while the sensor's clock still runs */
+	vb2_video_unregister_device(&cap->vdev);
+	/* files still open must not reach for the controls when they close */
+	mutex_lock(&cap->lock);
+	list_for_each_entry(fh, &cap->vdev.fh_list, list)
+		v4l2_event_unsubscribe_all(fh);
+	mutex_unlock(&cap->lock);
+	cap->vdev.ctrl_handler = NULL;
+	cap->v4l2.ctrl_handler = NULL;
+}
+
 static void cap_unbind(struct v4l2_async_notifier *notifier,
 		       struct v4l2_subdev *sd,
 		       struct v4l2_async_connection *asc)
 {
 	struct cap_dev *cap = container_of(notifier, struct cap_dev, notifier);
 
-	vb2_video_unregister_device(&cap->vdev);
+	cap_disconnect(cap);
 	cap->sensor = NULL;
 }
 
@@ -870,21 +906,15 @@ static const struct v4l2_async_notifier_operations cap_async_ops = {
 	.unbind = cap_unbind,
 };
 
+/* The ISP's sensor is about to go away. */
 static void cap_notify(struct v4l2_subdev *sd, unsigned int notification, void *arg)
 {
 	struct cap_dev *cap = container_of(sd->v4l2_dev, struct cap_dev, v4l2);
-	struct v4l2_event *event = arg;
+	const struct v4l2_event *event = arg;
 
-	if (notification != V4L2_DEVICE_NOTIFY_EVENT ||
-	    event->type != V4L2_EVENT_EOS || sd != cap->sensor)
-		return;
-	mutex_lock(&cap->lock);
-	if (cap->streaming) {
-		dev_warn(cap->dev, "upstream disconnected; stopping capture\n");
-		cap_stop_streaming(&cap->queue);
-		vb2_queue_error(&cap->queue);
-	}
-	mutex_unlock(&cap->lock);
+	if (notification == V4L2_DEVICE_NOTIFY_EVENT &&
+	    event->type == V4L2_EVENT_EOS && sd == cap->sensor)
+		cap_disconnect(cap);
 }
 
 static int cap_probe(struct platform_device *pdev)

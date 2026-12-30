@@ -1,4 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
+/*
+ * OmniVision OV9710: 1280x800 10-bit raw Bayer on a parallel bus, 30 fps from
+ * a 24 MHz clock.
+ *
+ * The mode is the one a TRENDnet TV-IP862IC's own firmware sets. Registers
+ * without a name here are written as it writes them.
+ */
 
 #include <linux/clk.h>
 #include <linux/delay.h>
