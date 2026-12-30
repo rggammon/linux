@@ -3,7 +3,8 @@
 ## Rewrite for upstream, 2026-12-30
 
 The driver was rewritten on top of the merged OpenIPC/linux#928 (branch
-`grainmedia/gm8126-isp210-ae`, `f61ad362c`). What differs from the first
+`grainmedia/gm8126-isp210-ae`, `f61ad362c`; `d4b52f760` since,
+with two helpers renamed and the same machine code). What differs from the first
 version below is listed in `PLAN.md`, stage 5a. The measurements below
 (windows, tap, layout, two frames of delay) still hold and are used as is.
 

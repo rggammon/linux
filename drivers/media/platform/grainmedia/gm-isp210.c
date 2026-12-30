@@ -109,7 +109,7 @@ struct gm_isp210 {
 	struct v4l2_ctrl *sensor_lines;
 	struct v4l2_ctrl *sensor_gain;
 	u32 line_rate;
-	u32 digital;
+	u32 digital_gain;
 	unsigned int skip;	/* frames */
 	bool on_target;
 	bool changed;
@@ -120,9 +120,9 @@ static inline struct gm_isp210 *to_isp(struct v4l2_subdev *sd)
 	return container_of(sd, struct gm_isp210, sd);
 }
 
-static void isp_set_digital(struct gm_isp210 *isp, u32 digital)
+static void isp_set_digital_gain(struct gm_isp210 *isp, u32 digital)
 {
-	isp->digital = digital;
+	isp->digital_gain = digital;
 	/* set again when streaming starts */
 	if (pm_runtime_get_if_in_use(isp->sd.dev) <= 0)
 		return;
@@ -132,7 +132,7 @@ static void isp_set_digital(struct gm_isp210 *isp, u32 digital)
 }
 
 /* The OV9710's gain in 1/16: each sixteen values double it. */
-static u32 isp_gain(u32 value)
+static u32 isp_sensor_gain(u32 value)
 {
 	return (16 + value % 16) << (value / 16);
 }
@@ -148,16 +148,16 @@ static void isp_ae_step(struct gm_isp210 *isp, u32 mean, bool auto_exposure,
 	u32 gain = isp->sensor_gain->cur.val;
 	u32 max_lines = isp->sensor_lines->maximum;
 	u32 max_gain = isp->sensor_gain->maximum;
-	u32 digital = isp->digital;
+	u32 digital = isp->digital_gain;
 	u32 ratio, half_cycle;
 	u64 wanted;
 	int ret;
 
 	ratio = clamp(ISP_AE_TARGET * 1024 / max(mean, 1U), 683U, 1536U);
-	wanted = div_u64((u64)lines * isp_gain(gain) * digital * ratio, 1024);
+	wanted = div_u64((u64)lines * isp_sensor_gain(gain) * digital * ratio, 1024);
 
 	if (auto_exposure) {
-		u32 rest = auto_gain ? 16 * ISP_DIGITAL_UNITY : isp_gain(gain) * digital;
+		u32 rest = auto_gain ? 16 * ISP_DIGITAL_UNITY : isp_sensor_gain(gain) * digital;
 
 		lines = clamp_t(u64, div_u64(wanted, rest), 1, max_lines);
 		/* mains light flickers twice a cycle */
@@ -169,20 +169,20 @@ static void isp_ae_step(struct gm_isp210 *isp, u32 mean, bool auto_exposure,
 	}
 	if (auto_gain) {
 		for (gain = max_gain; gain; gain--)
-			if ((u64)lines * isp_gain(gain) * ISP_DIGITAL_UNITY <= wanted)
+			if ((u64)lines * isp_sensor_gain(gain) * ISP_DIGITAL_UNITY <= wanted)
 				break;
-		digital = clamp_t(u64, div_u64(wanted, lines * isp_gain(gain)),
+		digital = clamp_t(u64, div_u64(wanted, lines * isp_sensor_gain(gain)),
 				  ISP_DIGITAL_UNITY, 2 * ISP_DIGITAL_UNITY);
 	}
 	if (lines == isp->sensor_lines->cur.val &&
-	    gain == isp->sensor_gain->cur.val && digital == isp->digital)
+	    gain == isp->sensor_gain->cur.val && digital == isp->digital_gain)
 		return;
 
 	ret = __v4l2_ctrl_s_ctrl(isp->sensor_lines, lines);
 	if (!ret)
 		ret = __v4l2_ctrl_s_ctrl(isp->sensor_gain, gain);
 	if (!ret)
-		isp_set_digital(isp, digital);
+		isp_set_digital_gain(isp, digital);
 	/* the sensor reports its errors; try again in about a second */
 	isp->skip = ret ? 30 : ISP_AE_DELAY;
 }
@@ -274,7 +274,7 @@ static int isp_ae_setup(struct gm_isp210 *isp)
 		return ret;
 
 	mutex_lock(isp->controls.lock);
-	isp_set_digital(isp, isp->digital);
+	isp_set_digital_gain(isp, isp->digital_gain);
 	isp->skip = ISP_AE_DELAY;
 	isp->changed = true;
 	mutex_unlock(isp->controls.lock);
@@ -307,7 +307,7 @@ static int isp_get_volatile_ctrl(struct v4l2_ctrl *ctrl)
 		isp->exposure.lines->val = isp->sensor_lines->cur.val;
 	} else {
 		isp->gain.analogue->val = isp->sensor_gain->cur.val;
-		isp->gain.digital->val = isp->digital;
+		isp->gain.digital->val = isp->digital_gain;
 	}
 	return 0;
 }
@@ -330,7 +330,7 @@ static int isp_set_ctrl(struct v4l2_ctrl *ctrl)
 			break;
 		ret = __v4l2_ctrl_s_ctrl(isp->sensor_gain, isp->gain.analogue->val);
 		if (!ret)
-			isp_set_digital(isp, isp->gain.digital->val);
+			isp_set_digital_gain(isp, isp->gain.digital->val);
 		break;
 	case V4L2_CID_POWER_LINE_FREQUENCY:
 		break;
@@ -361,7 +361,7 @@ static int isp_init_controls(struct gm_isp210 *isp, struct v4l2_subdev *sensor)
 		return -EINVAL;
 	isp->line_rate = div_u64(v4l2_ctrl_g_ctrl_int64(rate),
 				 ISP_WIDTH + v4l2_ctrl_g_ctrl(hblank));
-	isp->digital = ISP_DIGITAL_UNITY;
+	isp->digital_gain = ISP_DIGITAL_UNITY;
 
 	v4l2_ctrl_handler_init(handler, 16);
 	isp->exposure.mode =
