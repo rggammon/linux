@@ -260,7 +260,8 @@ State on 2026-12-29. "Fork" means done and tested, but not sent.
 | 1 | Data path research | none | done | |
 | 2 | Board DTS, OV9710 | OpenIPC/linux#856 | merged | |
 | 3 | ISP210, capture link, first picture | OpenIPC/linux#928 | open, requested fix pushed | review |
-| 4 | Streaming | divinus: GM8126 backend | fork | #928; best after divinus#123 and #124 |
+| 4 | Streaming | divinus: GM8126 backend, minimal | fork, to be trimmed | #928; best after divinus#123 and #124 |
+| 4 | Shared RTSP code | divinus: small fixes; queues per viewer, if wanted | fork, to be split | nothing |
 | 5a | Automatic exposure | linux: AE in `gm-isp210` | fork, two fixes left | #928 |
 | 5a | H.264 colour range | linux: `gm-mcp200` | fork, one fix left | nothing |
 | 5b | IR-cut and IR LEDs by request | OpenIPC/divinus#123, #124 | open | review |
@@ -271,8 +272,9 @@ State on 2026-12-29. "Fork" means done and tested, but not sent.
 | 6b | Wi-Fi, audio | probably configuration only | not started | |
 | 6c | Device image | OpenIPC/builder profile | not started | 4, 5b, 6b |
 
-The divinus backend also changes the shared RTSP code (`src/rtsp/`). Look at
-splitting that into its own PR first.
+**Our camera first, shared improvements separately.** A PR carries the minimum
+this camera needs. Improvements to code other cameras use are offered on their
+own, so that neither holds up the other.
 
 ### Stage 0: lab and tools
 
@@ -449,6 +451,25 @@ adaptation under fixed manual controls. Decoded-frame/player range
 attribution remains unqualified.
 Full-range H.264 metadata is a deferred kernel issue, not a divinus
 workaround. Details: `tv-ip862ic/notes/stage-4-divinus.md`.
+
+**Preparing the PRs (after OpenIPC/linux#928 merges):**
+
+1. **GM8126 backend, minimal.** `gm8126_hal.c`, `gm8126_v4l2.c` and the platform
+   hooks in `media.c`, `main.c` and `hal/support.*`. Send through divinus's
+   normal RTSP code (`rtsp_create()`, `save_video_stream()` as for other chips).
+   Look at dropping, unless a test shows they're needed: the exposure command
+   line (AE does it now), the 501 answer for most web requests, the strict
+   configuration check, and the weak stack guard (only our static build needs it).
+2. **Test that before sending it:** 30 minutes with two viewers, reconnects and
+   restarts as in stage 4, plus one deliberately slow viewer. Record what the
+   slow one does to capture gaps and to the other viewer.
+3. **Shared fixes, own PR:** `rtsp_finish()` frees the connection list before the
+   threads end; `__connection_list_add()` resets the wrong pointer on error; the
+   list is read without its lock before `select()`. Check them against
+   OpenIPC/divinus#50 and #119, and test on their own.
+4. **Queues per viewer, own PR, only if step 2 shows a need or OpenIPC wants it:**
+   non-blocking sends, drop until the next keyframe, keyframe on connect. For all
+   cameras, not a GM8126 mode.
 
 ### Stage 5: picture quality
 
