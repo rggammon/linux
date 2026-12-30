@@ -27,6 +27,28 @@ QEMU (SLUB debugging, lockdep): the same race, events left open over unbinding
 the sensor and the ISP, unbind while streaming, OV7725 board, and three injected
 sensor write failures (it retries once a second and then settles).
 
+## Review of OpenIPC/linux#976, 2026-12-30 (`da493d5c3`)
+
+Found by reading, by simulating the step function, and on the camera:
+
+- **Automatic exposure with manual gain got stuck.** Steps of at most 1.5x round
+  back down from 1 line, and from one mains half-cycle. Now up to 2x, and mains
+  rounding only when automatic gain can make up for it.
+- **One-frame flashes.** With all written after frame n, digital gain shows in
+  n+1, sensor gain in n+2 and exposure in n+3. AE now writes the exposure, and
+  both gains one statistics interrupt later. Trades of 824/412/275 lines: single
+  frames jumped by up to 26 of 255 before, at most 5 now.
+- **`EXPOSURE` range** was fixed at 65535; the ISP's own `VBLANK` control now
+  keeps it right, as it was before AE.
+- **After a failed write** AE stayed where it was if the brightness happened to
+  be right, with a short exposure and much gain. It now always works it out again.
+
+Camera: private `~/camlogs/ae2` (before the flash fix) and `~/camlogs/ae3` (final
+code, `bbt-20261230-151258`). Not repeated: lens cover, lamp, 30 minutes of divinus.
+Tools: `tools/ae-trade.c` (forcing AE needs a test-only `cap` module parameter),
+`tools/ae-sim/` (needs the step functions extracted to `step.inc`: from
+`isp_sensor_gain()` up to `isp_ae_update()`).
+
 ## First version
 
 Work started 2026-12-26, qualified 2026-12-27. **Automatic exposure and

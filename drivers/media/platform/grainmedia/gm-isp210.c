@@ -19,6 +19,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
+#include <linux/sizes.h>
 #include <linux/unaligned.h>
 #include <media/v4l2-async.h>
 #include <media/v4l2-ctrls.h>
@@ -75,6 +76,8 @@
 #define ISP_AE_TARGET		(70U * 256)
 /* frames before a change is seen */
 #define ISP_AE_DELAY		2
+/* frames before trying again; the sensor reports its errors */
+#define ISP_AE_RETRY		30
 /* three frames at the sensor's longest frame length, 2.6 s */
 #define ISP_INPUT_TIMEOUT_US	8000000
 
@@ -108,11 +111,16 @@ struct gm_isp210 {
 	struct v4l2_ctrl *mains;
 	struct v4l2_ctrl *sensor_lines;
 	struct v4l2_ctrl *sensor_gain;
+	struct v4l2_ctrl *sensor_vblank;
 	u32 line_rate;
 	u32 digital_gain;
+	/* gains that go with the exposure set last */
+	u32 next_gain;
+	u32 next_digital_gain;
+	bool gains_pending;
 	unsigned int skip;	/* frames */
 	bool on_target;
-	bool changed;
+	bool changed;		/* so work it out again */
 };
 
 static inline struct gm_isp210 *to_isp(struct v4l2_subdev *sd)
@@ -153,17 +161,19 @@ static void isp_ae_step(struct gm_isp210 *isp, u32 mean, bool auto_exposure,
 	u64 wanted;
 	int ret;
 
-	ratio = clamp(ISP_AE_TARGET * 1024 / max(mean, 1U), 683U, 1536U);
+	/* at least twice, or it can't get from one line to two */
+	ratio = clamp(ISP_AE_TARGET * 1024 / max(mean, 1U), 512U, 2048U);
 	wanted = div_u64((u64)lines * isp_sensor_gain(gain) * digital * ratio, 1024);
 
 	if (auto_exposure) {
 		u32 rest = auto_gain ? 16 * ISP_DIGITAL_UNITY : isp_sensor_gain(gain) * digital;
 
 		lines = clamp_t(u64, div_u64(wanted, rest), 1, max_lines);
-		/* mains light flickers twice a cycle */
+		/* mains light flickers twice a cycle; gain makes up for the rounding */
 		half_cycle = isp->mains->cur.val == V4L2_CID_POWER_LINE_FREQUENCY_50HZ ?
 			     isp->line_rate / 100 : isp->line_rate / 120;
-		if (isp->mains->cur.val != V4L2_CID_POWER_LINE_FREQUENCY_DISABLED &&
+		if (auto_gain &&
+		    isp->mains->cur.val != V4L2_CID_POWER_LINE_FREQUENCY_DISABLED &&
 		    lines >= half_cycle && lines < max_lines)
 			lines = rounddown(lines, half_cycle);
 	}
@@ -178,13 +188,27 @@ static void isp_ae_step(struct gm_isp210 *isp, u32 mean, bool auto_exposure,
 	    gain == isp->sensor_gain->cur.val && digital == isp->digital_gain)
 		return;
 
+	/*
+	 * The exposure takes a frame longer than the gains to show. Set them a
+	 * frame later, or the picture flashes when one is traded for the other.
+	 */
 	ret = __v4l2_ctrl_s_ctrl(isp->sensor_lines, lines);
-	if (!ret)
-		ret = __v4l2_ctrl_s_ctrl(isp->sensor_gain, gain);
-	if (!ret)
-		isp_set_digital_gain(isp, digital);
-	/* the sensor reports its errors; try again in about a second */
-	isp->skip = ret ? 30 : ISP_AE_DELAY;
+	isp->next_gain = gain;
+	isp->next_digital_gain = digital;
+	isp->gains_pending = !ret;
+	isp->skip = ret ? ISP_AE_RETRY : ISP_AE_DELAY;
+	isp->changed = ret;
+}
+
+static void isp_ae_set_gains(struct gm_isp210 *isp)
+{
+	isp->gains_pending = false;
+	if (__v4l2_ctrl_s_ctrl(isp->sensor_gain, isp->next_gain)) {
+		isp->skip = ISP_AE_RETRY;
+		isp->changed = true;
+	} else {
+		isp_set_digital_gain(isp, isp->next_digital_gain);
+	}
 }
 
 static void isp_ae_update(struct gm_isp210 *isp, const u8 *windows)
@@ -202,6 +226,8 @@ static void isp_ae_update(struct gm_isp210 *isp, const u8 *windows)
 	mutex_lock(isp->controls.lock);
 	auto_exposure = isp->exposure.mode->cur.val == V4L2_EXPOSURE_AUTO;
 	auto_gain = isp->gain.automatic->cur.val;
+	if (isp->gains_pending)
+		isp_ae_set_gains(isp);
 	if (isp->skip) {
 		isp->skip--;
 	} else if (auto_exposure || auto_gain) {
@@ -275,6 +301,7 @@ static int isp_ae_setup(struct gm_isp210 *isp)
 
 	mutex_lock(isp->controls.lock);
 	isp_set_digital_gain(isp, isp->digital_gain);
+	isp->gains_pending = false;
 	isp->skip = ISP_AE_DELAY;
 	isp->changed = true;
 	mutex_unlock(isp->controls.lock);
@@ -322,8 +349,6 @@ static int isp_set_ctrl(struct v4l2_ctrl *ctrl)
 		if (ctrl->val == V4L2_EXPOSURE_AUTO)
 			break;
 		ret = __v4l2_ctrl_s_ctrl(isp->sensor_lines, isp->exposure.lines->val);
-		/* the sensor's limit depends on its vertical blanking */
-		isp->exposure.lines->val = isp->sensor_lines->cur.val;
 		break;
 	case V4L2_CID_AUTOGAIN:
 		if (ctrl->val)
@@ -332,11 +357,22 @@ static int isp_set_ctrl(struct v4l2_ctrl *ctrl)
 		if (!ret)
 			isp_set_digital_gain(isp, isp->gain.digital->val);
 		break;
+	case V4L2_CID_VBLANK:
+		ret = __v4l2_ctrl_s_ctrl(isp->sensor_vblank, ctrl->val);
+		if (ret)
+			break;
+		/* the longest exposure depends on it */
+		ret = __v4l2_ctrl_modify_range(isp->exposure.lines,
+					       isp->sensor_lines->minimum,
+					       isp->sensor_lines->maximum, 1,
+					       isp->sensor_lines->default_value);
+		break;
 	case V4L2_CID_POWER_LINE_FREQUENCY:
 		break;
 	default:
 		return -EINVAL;
 	}
+	isp->gains_pending = false;
 	isp->skip = ISP_AE_DELAY;
 	isp->changed = true;
 	return ret;
@@ -350,14 +386,15 @@ static const struct v4l2_ctrl_ops isp_ctrl_ops = {
 static int isp_init_controls(struct gm_isp210 *isp, struct v4l2_subdev *sensor)
 {
 	struct v4l2_ctrl_handler *handler = &isp->controls;
-	struct v4l2_ctrl *vblank, *hblank, *rate;
+	struct v4l2_ctrl *hblank, *rate;
 
 	isp->sensor_lines = v4l2_ctrl_find(sensor->ctrl_handler, V4L2_CID_EXPOSURE);
 	isp->sensor_gain = v4l2_ctrl_find(sensor->ctrl_handler, V4L2_CID_ANALOGUE_GAIN);
-	vblank = v4l2_ctrl_find(sensor->ctrl_handler, V4L2_CID_VBLANK);
+	isp->sensor_vblank = v4l2_ctrl_find(sensor->ctrl_handler, V4L2_CID_VBLANK);
 	hblank = v4l2_ctrl_find(sensor->ctrl_handler, V4L2_CID_HBLANK);
 	rate = v4l2_ctrl_find(sensor->ctrl_handler, V4L2_CID_PIXEL_RATE);
-	if (!isp->sensor_lines || !isp->sensor_gain || !vblank || !hblank || !rate)
+	if (!isp->sensor_lines || !isp->sensor_gain || !isp->sensor_vblank ||
+	    !hblank || !rate)
 		return -EINVAL;
 	isp->line_rate = div_u64(v4l2_ctrl_g_ctrl_int64(rate),
 				 ISP_WIDTH + v4l2_ctrl_g_ctrl(hblank));
@@ -369,9 +406,8 @@ static int isp_init_controls(struct gm_isp210 *isp, struct v4l2_subdev *sensor)
 				       V4L2_EXPOSURE_MANUAL, 0, V4L2_EXPOSURE_AUTO);
 	isp->exposure.lines =
 		v4l2_ctrl_new_std(handler, &isp_ctrl_ops, V4L2_CID_EXPOSURE,
-				  isp->sensor_lines->minimum,
-				  ISP_SENSOR_HEIGHT + vblank->maximum, 1,
-				  isp->sensor_lines->default_value);
+				  isp->sensor_lines->minimum, isp->sensor_lines->maximum,
+				  1, isp->sensor_lines->default_value);
 	isp->gain.automatic =
 		v4l2_ctrl_new_std(handler, &isp_ctrl_ops, V4L2_CID_AUTOGAIN, 0, 1, 1, 1);
 	isp->gain.analogue =
@@ -387,6 +423,9 @@ static int isp_init_controls(struct gm_isp210 *isp, struct v4l2_subdev *sensor)
 				       V4L2_CID_POWER_LINE_FREQUENCY,
 				       V4L2_CID_POWER_LINE_FREQUENCY_60HZ, 0,
 				       V4L2_CID_POWER_LINE_FREQUENCY_60HZ);
+	v4l2_ctrl_new_std(handler, &isp_ctrl_ops, V4L2_CID_VBLANK,
+			  isp->sensor_vblank->minimum, isp->sensor_vblank->maximum, 1,
+			  v4l2_ctrl_g_ctrl(isp->sensor_vblank));
 	/* the sensor's others */
 	v4l2_ctrl_add_handler(handler, sensor->ctrl_handler, NULL, true);
 	if (handler->error) {
