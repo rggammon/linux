@@ -263,7 +263,7 @@ State on 2026-12-30. "Fork" means done and tested, but not sent.
 | 4 | Streaming | divinus: UYVY in the generic V4L2 backend of OpenIPC/divinus#72 | works on the camera | divinus#72 |
 | 4 | Shared RTSP code | divinus: small fixes; queues per viewer, if wanted | fork, to be split | nothing |
 | 5a | Automatic exposure | OpenIPC/linux#976 | open | review |
-| 5a | H.264 colour range | linux: `gm-mcp200` | fork, one fix left | on hold (owner) |
+| 5a | H.264 colour label | OpenIPC/linux#977 | open | review |
 | 5b | IR-cut and IR LEDs by request | OpenIPC/divinus#123, #124 | open | review |
 | 5c | White balance | linux: AWB in `gm-isp210` | next | |
 | 5d | Automatic day/night | linux: SAR ADC; divinus: switching, greyscale | not started | 5c preferred, not required |
@@ -522,28 +522,18 @@ boots. With the filter out, infrared makes the picture pale and purple.
 - Added: the mains frequency control (off, 50, 60 Hz). OpenIPC/divinus#72 sets it.
 - QEMU and camera results are in `tv-ip862ic/notes/stage-5a-exposure.md`.
 
-**Two ways, tried on the camera 2026-12-30:** (`~/camlogs/ae5`, `ae6`)
+**Colour range: labelled in the H.264 stream, OpenIPC/linux#977** (`146ee1d1a`, 34 lines; it
+replaces the 110-line `564a7d57d`). Range and matrix from the encoder's source
+format, primaries and transfer "unspecified".
 
-- `DEST_YCRANGE`, bit 3 of the ISP's `0x3c`: no effect at all, set while
-  streaming or before.
-- Gamma table ending at 64 and 940 instead of 0 and 1023: Y becomes
-  0.858 * Y + 15.5 (ideal 0.859, 16). Chroma scales the same, 2% less than it
-  should, which the RGB to YCbCr matrix could make up for. Every player then gets
-  the brightness right without a label. But JPEG expects the full range.
-
-**Stock labels its stream (measured 2026-12-30 over RTSP):** H.264 720p with
-full-range Y (9-255, 0.7% below 16) and the full-range flag set, no colour
-matrix given; its MJPEG has the same values. `DEST_YCRANGE` is off, day and
-night. It probably only applies to the ISP's own image DMA, which neither stock
-nor we use (a guess: it is in the memory format register).
-
-**So: label it, as stock does, but smaller than the patch below.** The range flag
-and the matrix from the source format, primaries and transfer "unspecified".
-Snapshots keep the full range that JPEG wants. The gamma variant is the fallback.
-
-**Separate PR, needs nothing:** the H.264 colour range and matrix in
-`gm-mcp200`. First make `TRY_FMT` replace invalid colour values instead of
-returning `-EINVAL`.
+- Stock does the same (measured over RTSP 2026-12-30): full-range Y (9-255), the
+  full-range flag set, no matrix; its MJPEG has the same values.
+- Camera: `color_range=pc`, `color_space=smpte170m`, two viewers for a minute, no
+  decode errors. One frame read as limited BT.709 instead: 3.6% of the values at 0
+  instead of 0.1%, and warmer.
+- Not used: `DEST_YCRANGE`, bit 3 of the ISP's `0x3c`, has no effect (it probably
+  only applies to the ISP's own image DMA). A gamma table from 64 to 940 does
+  make Y 16-235 (0.858 * Y + 15.5), but JPEG wants the full range.
 
 **Stage 5a qualified 2026-12-27:** in-kernel source-0 AE, target 70,
 two-frame settling, exposure/gain/limited digital-gain priority and
@@ -656,7 +646,7 @@ light. **PRs:** linux, ADC; divinus, GM8126 switching and greyscale.
 | 3a ISP plumbing | M1 and revised M2 passed | Pattern-off mean luma 2.53 -> 17.03 with gain, 50.17 with 4x exposure and 241.93 with flashlight. Live sensor/ISP/source-2 link confirmed. Keep mux 1 and watchdog/clock guards. |
 | 3b First frame | OpenIPC/linux#928 merged. M3 and M4 passed; exposure discriminator records scene light | Owner-confirmed own-gamma still, 300 contiguous frames at 30.011568 fps, 20 restarts and native ten-second DMABUF H.264. Same-boot gain9/32/63 response and six sensor registers match with capture alone / MCP200 idle / encoding. CMA stays 24 MiB. |
 | 4 divinus | live playback/endurance/reconnect/restart passed; fixed-exposure limitations remain | Separate DMABUF-only native 720p backend; 54,026 frames decoded over 30 minutes, zero capture gaps, two clients, ten reconnects and ten process restarts. 7.57% divinus CPU, RSS 1,596..1,600 KiB, active free CMA 8,532 KiB. Owner confirms smooth video and delay under 0.5 s; muted low-light colour/no automatic adaptation remain Stage 5. Stock recovery passed; AE and full-range VUI decision deferred. |
-| 5a Exposure | rewritten on upstream's driver and tested; OpenIPC/linux#976 open | Automatic defaults/manual hold/bias, pre-gamma measurements and digital feedback verified. Owner live and stock-day comparisons pass; 12-minute stable settings, 30-minute decode, 20 restarts and failed-stop recovery pass. Quiet flow is gap-free. These are the first version's; the rewrite's are in the note. H.264 colour range is a separate PR. |
+| 5a Exposure | rewritten on upstream's driver and tested; OpenIPC/linux#976 open | Automatic defaults/manual hold/bias, pre-gamma measurements and digital feedback verified. Owner live and stock-day comparisons pass; 12-minute stable settings, 30-minute decode, 20 restarts and failed-stop recovery pass. Quiet flow is gap-free. These are the first version's; the rewrite's are in the note. H.264 colour label: OpenIPC/linux#977. |
 | 5b IR-cut, IR LEDs | working from divinus; two PRs open | Pins, levels and pulse length verified on stock and OpenIPC. 13 moves through divinus, right in all 19 pictures checked; 10 minutes at 30 fps. Six unexplained capture gaps with the GPIO monitor running: repeat without it. |
 | 5c White balance | next | The AWB statistics already run with AE's, into one unused buffer: give them two. |
 | 5d Automatic day/night | not started | Light sensor, greyscale, switching. |
