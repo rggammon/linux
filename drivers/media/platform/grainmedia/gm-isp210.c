@@ -81,15 +81,15 @@
 #define ISP_AE_DELAY		2
 /* frames before trying again; the sensor reports its errors */
 #define ISP_AE_RETRY		30
-/* 16x9 windows of 80x80 pixels; a row takes the room of 128 */
+/* 16x9 windows of 80x80 pixels, with three words for each */
 #define ISP_AWB_COLUMNS		16
 #define ISP_AWB_ROWS		9
-#define ISP_AWB_STRIDE		128
+#define ISP_AWB_WINDOWS		(ISP_AWB_COLUMNS * ISP_AWB_ROWS)
 #define ISP_AWB_PIXELS		(80 * 80 / 2)
 #define ISP_AWB_PERIOD		8	/* frames */
-/* a TV-IP862IC's own gains in daylight */
-#define ISP_DAYLIGHT_RED	1188
-#define ISP_DAYLIGHT_BLUE	2004
+/* to start with: a TV-IP862IC's own fixed gains */
+#define ISP_START_RED		1188
+#define ISP_START_BLUE		2004
 /* three frames at the sensor's longest frame length, 2.6 s */
 #define ISP_INPUT_TIMEOUT_US	8000000
 
@@ -281,8 +281,8 @@ static void isp_set_white(struct gm_isp210 *isp, u32 red, u32 blue)
 /*
  * Whether something of this colour can be white in some common light. Red and
  * blue against green, as an OV9710 sees white paper: 1.09 and 0.46 under an
- * incandescent lamp, 0.73 and 0.57 under a white LED, 0.58 and 0.76 in the light
- * of a screen. Their product stays about the same.
+ * incandescent lamp, 0.73 and 0.57 under a white LED, 0.66 and 0.78 on a cloudy
+ * day, whose sky is 0.61 and 0.84. Their product stays about the same.
  */
 static bool isp_may_be_white(struct gm_isp210 *isp, u32 red, u32 green, u32 blue)
 {
@@ -298,33 +298,29 @@ static bool isp_may_be_white(struct gm_isp210 *isp, u32 red, u32 green, u32 blue
 /* The average of what may be white is taken for white, and made grey. */
 static void isp_awb_update(struct gm_isp210 *isp)
 {
+	const __le32 *window = isp->ae + 2 * ISP_AE_BYTES + 4;
 	u32 red, blue, off, pixels = 0;
-	unsigned int row, column;
 	u64 sum[3] = {};
+	unsigned int i;
 
-	for (row = 0; row < ISP_AWB_ROWS; row++) {
-		const __le32 *window = isp->ae + 2 * ISP_AE_BYTES + 4 +
-				       row * ISP_AWB_STRIDE * 12;
+	for (i = 0; i < ISP_AWB_WINDOWS; i++, window += 3) {
+		u32 r = le32_to_cpu(window[0]) & GENMASK(19, 0);
+		u32 g = le32_to_cpu(window[1]) & GENMASK(19, 0);
+		u32 b = le32_to_cpu(window[2]) & GENMASK(19, 0);
+		u32 n = le32_to_cpu(window[2]) >> 20;
 
-		for (column = 0; column < ISP_AWB_COLUMNS; column++, window += 3) {
-			u32 r = le32_to_cpu(window[0]) & GENMASK(19, 0);
-			u32 g = le32_to_cpu(window[1]) & GENMASK(19, 0);
-			u32 b = le32_to_cpu(window[2]) & GENMASK(19, 0);
-			u32 n = le32_to_cpu(window[2]) >> 20;
-
-			/* only pixels that are neither dark nor clipped count */
-			if (n < ISP_AWB_PIXELS / 8 || !g)
-				continue;
-			if (!isp_may_be_white(isp, r, g, b))
-				continue;
-			sum[0] += r;
-			sum[1] += g;
-			sum[2] += b;
-			pixels += n;
-		}
+		/* only pixels that are neither dark nor clipped count */
+		if (n < ISP_AWB_PIXELS / 8 || !g)
+			continue;
+		if (!isp_may_be_white(isp, r, g, b))
+			continue;
+		sum[0] += r;
+		sum[1] += g;
+		sum[2] += b;
+		pixels += n;
 	}
 	/* a coloured thing in front of the camera is no reason to change */
-	if (pixels < ISP_AWB_COLUMNS * ISP_AWB_ROWS * ISP_AWB_PIXELS / 32)
+	if (pixels < ISP_AWB_WINDOWS * ISP_AWB_PIXELS / 32)
 		return;
 
 	red = clamp_t(u64, div64_u64(isp->red_gain * sum[1], sum[0]), 512, 4095);
@@ -467,7 +463,7 @@ static int isp_set_ctrl(struct v4l2_ctrl *ctrl)
 	case V4L2_CID_AUTO_WHITE_BALANCE:
 		/* automatic starts over, in case nothing in view is white */
 		if (ctrl->val)
-			isp_set_white(isp, ISP_DAYLIGHT_RED, ISP_DAYLIGHT_BLUE);
+			isp_set_white(isp, ISP_START_RED, ISP_START_BLUE);
 		else
 			isp_set_white(isp, isp->white.red->val, isp->white.blue->val);
 		isp->white_found = false;
@@ -526,8 +522,8 @@ static int isp_init_controls(struct gm_isp210 *isp, struct v4l2_subdev *sensor)
 	isp->line_rate = div_u64(v4l2_ctrl_g_ctrl_int64(rate),
 				 ISP_WIDTH + v4l2_ctrl_g_ctrl(hblank));
 	isp->digital_gain = ISP_DIGITAL_UNITY;
-	isp->red_gain = ISP_DAYLIGHT_RED;
-	isp->blue_gain = ISP_DAYLIGHT_BLUE;
+	isp->red_gain = ISP_START_RED;
+	isp->blue_gain = ISP_START_BLUE;
 
 	v4l2_ctrl_handler_init(handler, 16);
 	isp->exposure.mode =
