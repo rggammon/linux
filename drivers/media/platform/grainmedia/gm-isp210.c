@@ -40,6 +40,7 @@
 #define ISP_GAMMA_SINGLE_LUT	BIT(0)
 #define ISP_PRECISION		0x050
 #define ISP_BLACK_PRECISION	GENMASK(17, 16)
+#define ISP_WHITE_RB		0x090
 #define ISP_GAIN_RB		0x098
 #define ISP_GAIN_G		0x09c
 #define ISP_DMA_CONTROL		0x200
@@ -48,6 +49,8 @@
 #define ISP_AWB_BASE(bank)	(0x298 + (bank) * 4)
 #define ISP_READY		0x3e0
 #define ISP_AE_READY(bank)	(0xf << ((bank) * 4))
+#define ISP_AWB_READY		0xff00
+#define ISP_AWB_DONE		0x8800	/* the last quarter, both times */
 #define ISP_STATUS		0x3e4
 #define ISP_FRAME_END		BIT(18)
 #define ISP_INTERRUPT		0x3e8
@@ -78,6 +81,15 @@
 #define ISP_AE_DELAY		2
 /* frames before trying again; the sensor reports its errors */
 #define ISP_AE_RETRY		30
+/* 16x9 windows of 80x80 pixels; a row takes the room of 128 */
+#define ISP_AWB_COLUMNS		16
+#define ISP_AWB_ROWS		9
+#define ISP_AWB_STRIDE		128
+#define ISP_AWB_PIXELS		(80 * 80 / 2)
+#define ISP_AWB_PERIOD		8	/* frames */
+/* a TV-IP862IC's own gains in daylight */
+#define ISP_DAYLIGHT_RED	1188
+#define ISP_DAYLIGHT_BLUE	2004
 /* three frames at the sensor's longest frame length, 2.6 s */
 #define ISP_INPUT_TIMEOUT_US	8000000
 
@@ -121,6 +133,17 @@ struct gm_isp210 {
 	unsigned int skip;	/* frames */
 	bool on_target;
 	bool changed;		/* so work it out again */
+
+	struct {
+		struct v4l2_ctrl *automatic;
+		struct v4l2_ctrl *red;
+		struct v4l2_ctrl *blue;
+	} white;
+	u32 red_gain;
+	u32 blue_gain;
+	unsigned int white_frames;
+	bool white_moving;
+	bool white_found;	/* since streaming started */
 };
 
 static inline struct gm_isp210 *to_isp(struct v4l2_subdev *sd)
@@ -241,6 +264,85 @@ static void isp_ae_update(struct gm_isp210 *isp, const u8 *windows)
 	mutex_unlock(isp->controls.lock);
 }
 
+static void isp_set_white(struct gm_isp210 *isp, u32 red, u32 blue)
+{
+	isp->red_gain = red;
+	isp->blue_gain = blue;
+	/* set again when streaming starts */
+	if (pm_runtime_get_if_in_use(isp->sd.dev) <= 0)
+		return;
+	regmap_write(isp->regs, ISP_WHITE_RB, blue << 16 | red);
+	/* what was measured with the old ones is of no use now */
+	regmap_write(isp->regs, ISP_READY, ISP_AWB_READY);
+	isp->white_frames = 0;
+	pm_runtime_put(isp->sd.dev);
+}
+
+/*
+ * Whether something of this colour can be white in some common light. Red and
+ * blue against green, as an OV9710 sees white paper: 1.09 and 0.46 under an
+ * incandescent lamp, 0.73 and 0.57 under a white LED, 0.58 and 0.76 in the light
+ * of a screen. Their product stays about the same.
+ */
+static bool isp_may_be_white(struct gm_isp210 *isp, u32 red, u32 green, u32 blue)
+{
+	if (red > 4 * green || blue > 4 * green)
+		return false;
+	/* without the gains in use */
+	red = red * 1024 / green * 1024 / isp->red_gain;
+	blue = blue * 1024 / green * 1024 / isp->blue_gain;
+	return red >= 512 && red <= 1331 &&
+	       red * blue / 1024 >= 389 && red * blue / 1024 <= 553;
+}
+
+/* The average of what may be white is taken for white, and made grey. */
+static void isp_awb_update(struct gm_isp210 *isp)
+{
+	u32 red, blue, off, pixels = 0;
+	unsigned int row, column;
+	u64 sum[3] = {};
+
+	for (row = 0; row < ISP_AWB_ROWS; row++) {
+		const __le32 *window = isp->ae + 2 * ISP_AE_BYTES + 4 +
+				       row * ISP_AWB_STRIDE * 12;
+
+		for (column = 0; column < ISP_AWB_COLUMNS; column++, window += 3) {
+			u32 r = le32_to_cpu(window[0]) & GENMASK(19, 0);
+			u32 g = le32_to_cpu(window[1]) & GENMASK(19, 0);
+			u32 b = le32_to_cpu(window[2]) & GENMASK(19, 0);
+			u32 n = le32_to_cpu(window[2]) >> 20;
+
+			/* only pixels that are neither dark nor clipped count */
+			if (n < ISP_AWB_PIXELS / 8 || !g)
+				continue;
+			if (!isp_may_be_white(isp, r, g, b))
+				continue;
+			sum[0] += r;
+			sum[1] += g;
+			sum[2] += b;
+			pixels += n;
+		}
+	}
+	/* a coloured thing in front of the camera is no reason to change */
+	if (pixels < ISP_AWB_COLUMNS * ISP_AWB_ROWS * ISP_AWB_PIXELS / 32)
+		return;
+
+	red = clamp_t(u64, div64_u64(isp->red_gain * sum[1], sum[0]), 512, 4095);
+	blue = clamp_t(u64, div64_u64(isp->blue_gain * sum[1], sum[2]), 512, 4095);
+	if (isp->white_found) {
+		/* start when it is 3% off, stop at 1%; an eighth of the way each time */
+		off = max(abs_diff(red, isp->red_gain) * 100 / isp->red_gain,
+			  abs_diff(blue, isp->blue_gain) * 100 / isp->blue_gain);
+		isp->white_moving = off >= (isp->white_moving ? 1 : 3);
+		if (!isp->white_moving)
+			return;
+		red = isp->red_gain + ((int)red - (int)isp->red_gain) / 8;
+		blue = isp->blue_gain + ((int)blue - (int)isp->blue_gain) / 8;
+	}
+	isp->white_found = true;
+	isp_set_white(isp, red, blue);
+}
+
 static irqreturn_t isp_ae_irq(int irq, void *data)
 {
 	struct gm_isp210 *isp = data;
@@ -259,6 +361,18 @@ static irqreturn_t isp_ae_irq(int irq, void *data)
 		/* the ISP doesn't write to it before this */
 		regmap_write(isp->regs, ISP_READY, ISP_AE_READY(bank));
 	}
+
+	mutex_lock(isp->controls.lock);
+	if (++isp->white_frames >= ISP_AWB_PERIOD) {
+		/* two frames were measured, and the later one is in the buffer */
+		regmap_read(isp->regs, ISP_READY, &value);
+		if (isp->white.automatic->cur.val &&
+		    (value & ISP_AWB_DONE) == ISP_AWB_DONE)
+			isp_awb_update(isp);
+		regmap_write(isp->regs, ISP_READY, ISP_AWB_READY);
+		isp->white_frames = 0;
+	}
+	mutex_unlock(isp->controls.lock);
 	return IRQ_HANDLED;
 }
 
@@ -281,7 +395,7 @@ static int isp_ae_setup(struct gm_isp210 *isp)
 	const struct reg_sequence setup[] = {
 		{ ISP_AE_BASE(0), ae >> 2 },
 		{ ISP_AE_BASE(1), (ae + ISP_AE_BYTES) >> 2 },
-		/* comes with AE, and isn't used */
+		/* one buffer, for the later of two frames */
 		{ ISP_AWB_BASE(0), awb >> 2 },
 		{ ISP_AWB_BASE(1), awb >> 2 },
 		{ ISP_READY, 0xffff },
@@ -301,6 +415,8 @@ static int isp_ae_setup(struct gm_isp210 *isp)
 
 	mutex_lock(isp->controls.lock);
 	isp_set_digital_gain(isp, isp->digital_gain);
+	isp_set_white(isp, isp->red_gain, isp->blue_gain);
+	isp->white_found = false;
 	isp->gains_pending = false;
 	isp->skip = ISP_AE_DELAY;
 	isp->changed = true;
@@ -330,7 +446,10 @@ static int isp_get_volatile_ctrl(struct v4l2_ctrl *ctrl)
 {
 	struct gm_isp210 *isp = container_of(ctrl->handler, struct gm_isp210, controls);
 
-	if (ctrl->id == V4L2_CID_EXPOSURE_AUTO) {
+	if (ctrl->id == V4L2_CID_AUTO_WHITE_BALANCE) {
+		isp->white.red->val = isp->red_gain;
+		isp->white.blue->val = isp->blue_gain;
+	} else if (ctrl->id == V4L2_CID_EXPOSURE_AUTO) {
 		isp->exposure.lines->val = isp->sensor_lines->cur.val;
 	} else {
 		isp->gain.analogue->val = isp->sensor_gain->cur.val;
@@ -345,6 +464,14 @@ static int isp_set_ctrl(struct v4l2_ctrl *ctrl)
 	int ret = 0;
 
 	switch (ctrl->id) {
+	case V4L2_CID_AUTO_WHITE_BALANCE:
+		/* automatic starts over, in case nothing in view is white */
+		if (ctrl->val)
+			isp_set_white(isp, ISP_DAYLIGHT_RED, ISP_DAYLIGHT_BLUE);
+		else
+			isp_set_white(isp, isp->white.red->val, isp->white.blue->val);
+		isp->white_found = false;
+		return 0;
 	case V4L2_CID_EXPOSURE_AUTO:
 		if (ctrl->val == V4L2_EXPOSURE_AUTO)
 			break;
@@ -399,6 +526,8 @@ static int isp_init_controls(struct gm_isp210 *isp, struct v4l2_subdev *sensor)
 	isp->line_rate = div_u64(v4l2_ctrl_g_ctrl_int64(rate),
 				 ISP_WIDTH + v4l2_ctrl_g_ctrl(hblank));
 	isp->digital_gain = ISP_DIGITAL_UNITY;
+	isp->red_gain = ISP_DAYLIGHT_RED;
+	isp->blue_gain = ISP_DAYLIGHT_BLUE;
 
 	v4l2_ctrl_handler_init(handler, 16);
 	isp->exposure.mode =
@@ -418,6 +547,15 @@ static int isp_init_controls(struct gm_isp210 *isp, struct v4l2_subdev *sensor)
 		v4l2_ctrl_new_std(handler, &isp_ctrl_ops, V4L2_CID_DIGITAL_GAIN,
 				  ISP_DIGITAL_UNITY, 2 * ISP_DIGITAL_UNITY, 1,
 				  ISP_DIGITAL_UNITY);
+	isp->white.automatic =
+		v4l2_ctrl_new_std(handler, &isp_ctrl_ops, V4L2_CID_AUTO_WHITE_BALANCE,
+				  0, 1, 1, 1);
+	isp->white.red =
+		v4l2_ctrl_new_std(handler, &isp_ctrl_ops, V4L2_CID_RED_BALANCE,
+				  512, 4095, 1, isp->red_gain);
+	isp->white.blue =
+		v4l2_ctrl_new_std(handler, &isp_ctrl_ops, V4L2_CID_BLUE_BALANCE,
+				  512, 4095, 1, isp->blue_gain);
 	isp->mains =
 		v4l2_ctrl_new_std_menu(handler, &isp_ctrl_ops,
 				       V4L2_CID_POWER_LINE_FREQUENCY,
@@ -436,6 +574,7 @@ static int isp_init_controls(struct gm_isp210 *isp, struct v4l2_subdev *sensor)
 	}
 	v4l2_ctrl_auto_cluster(2, &isp->exposure.mode, V4L2_EXPOSURE_MANUAL, true);
 	v4l2_ctrl_auto_cluster(3, &isp->gain.automatic, 0, true);
+	v4l2_ctrl_auto_cluster(3, &isp->white.automatic, 0, true);
 	/* these set the sensor's, and AE sets both */
 	handler->lock = sensor->ctrl_handler->lock;
 	isp->sd.ctrl_handler = handler;
@@ -476,8 +615,7 @@ static const struct reg_sequence isp_fixed_setup[] = {
 	{ 0x038, ISP_HEIGHT << 16 | ISP_WIDTH },	/* output crop size */
 	{ 0x03c, 0x00000005 },	/* YCbCr 4:2:2, full range */
 	{ 0x058, 0x03030303 },	/* black level: R, B, Gr, Gb */
-	{ 0x090, 0x07d404a4 },	/* white balance, 1024 = 1: B, R */
-	{ 0x094, 0x04000400 },	/* Gb, Gr */
+	{ 0x094, 0x04000400 },	/* white balance, 1024 = 1: Gb, Gr */
 	{ 0x0a0, 0x0f6a0526 },	/* colour correction matrix */
 	{ 0x0a4, 0x00000f2b },
 	{ 0x0a8, 0x051a0f48 },
@@ -491,12 +629,17 @@ static const struct reg_sequence isp_fixed_setup[] = {
 	{ 0x0c8, 0x0ead0f54 },
 	{ 0x0cc, 0x00000200 },
 	{ 0x0ec, 0x01000100 },
-	{ 0x100, 0x00000510 },	/* AE from before gamma, keeping unread results */
+	{ 0x100, 0x02100510 },	/* AE from before gamma; AWB; keep unread results */
 	{ 0x110, 0x00080008 },	/* AE windows: start */
 	{ 0x114, 88 << 16 | 158 },	/* size */
 	{ 0x118, 0x00080008 },	/* number */
 	{ 0x11c, 0x00000000 },	/* gaps */
 	{ 0x120, 0xffff0000 },	/* counting limits, not used */
+	{ 0x140, 0x00000000 },	/* AWB windows: start */
+	{ 0x144, 80 << 16 | 80 },	/* size */
+	{ 0x148, ISP_AWB_ROWS << 16 | ISP_AWB_COLUMNS },	/* number */
+	{ 0x14c, 0x00000000 },	/* gaps */
+	{ 0x150, 200 << 8 | 10 },	/* brightness of the pixels counted */
 	{ 0x3f8, 0x00000000 },	/* no test pattern */
 };
 

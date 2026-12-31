@@ -265,7 +265,7 @@ State on 2026-12-30. "Fork" means done and tested, but not sent.
 | 5a | Automatic exposure | OpenIPC/linux#976 | open | review |
 | 5a | H.264 colour label | OpenIPC/linux#977 | open | review |
 | 5b | IR-cut and IR LEDs by request | OpenIPC/divinus#123, #124 | open | review |
-| 5c | White balance | linux: AWB in `gm-isp210` | next | |
+| 5c | White balance | linux: AWB in `gm-isp210` | on the fork, works under lamps; daylight left | OpenIPC/linux#976 |
 | 5d | Automatic day/night | linux: SAR ADC; divinus: switching, greyscale | not started | 5c preferred, not required |
 | 5e | Fine-tuning | linux: noise, low-light frame rate | not started | 5c |
 | 6a | Pan/tilt | to be decided | not started | |
@@ -648,7 +648,7 @@ light. **PRs:** linux, ADC; divinus, GM8126 switching and greyscale.
 | 4 divinus | live playback/endurance/reconnect/restart passed; fixed-exposure limitations remain | Separate DMABUF-only native 720p backend; 54,026 frames decoded over 30 minutes, zero capture gaps, two clients, ten reconnects and ten process restarts. 7.57% divinus CPU, RSS 1,596..1,600 KiB, active free CMA 8,532 KiB. Owner confirms smooth video and delay under 0.5 s; muted low-light colour/no automatic adaptation remain Stage 5. Stock recovery passed; AE and full-range VUI decision deferred. |
 | 5a Exposure | rewritten on upstream's driver and tested; OpenIPC/linux#976 open | Automatic defaults/manual hold/bias, pre-gamma measurements and digital feedback verified. Owner live and stock-day comparisons pass; 12-minute stable settings, 30-minute decode, 20 restarts and failed-stop recovery pass. Quiet flow is gap-free. These are the first version's; the rewrite's are in the note. H.264 colour label: OpenIPC/linux#977. |
 | 5b IR-cut, IR LEDs | working from divinus; two PRs open | Pins, levels and pulse length verified on stock and OpenIPC. 13 moves through divinus, right in all 19 pictures checked; 10 minutes at 30 fps. Six unexplained capture gaps with the GPIO monitor running: repeat without it. |
-| 5c White balance | next | The AWB statistics already run with AE's, into one unused buffer: give them two. |
+| 5c White balance | works under lamp, LED and screen light | Left: daylight (sun, shade), comparison with stock, 30 minutes of divinus. Don't send before OpenIPC/linux#976 is merged. Details: `tv-ip862ic/notes/stage-5c-white-balance.md`. |
 | 5d Automatic day/night | not started | Light sensor, greyscale, switching. |
 | 5e Fine-tuning | not started | |
 | 6a Pan/tilt | not started | |
