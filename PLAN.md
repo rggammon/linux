@@ -522,6 +522,10 @@ boots. With the filter out, infrared makes the picture pale and purple.
 - Added: the mains frequency control (off, 50, 60 Hz). OpenIPC/divinus#72 sets it.
 - QEMU and camera results are in `tv-ip862ic/notes/stage-5a-exposure.md`.
 
+**Try first (idea, 2026-12-30):** `DEST_YCRANGE`, bit 3 of the ISP's `0x3c`, makes
+it output Y 16-235, which players assume anyway. Two lines (the bit, and
+`V4L2_QUANTIZATION_LIM_RANGE`) instead of the patch below. Not tried yet.
+
 **Separate PR, needs nothing:** the H.264 colour range and matrix in
 `gm-mcp200`. First make `TRY_FMT` replace invalid colour values instead of
 returning `-EINVAL`.

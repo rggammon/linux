@@ -44,7 +44,13 @@ Found by reading, by simulating the step function, and on the camera:
   be right, with a short exposure and much gain. It now always works it out again.
 
 Camera: private `~/camlogs/ae2` (before the flash fix) and `~/camlogs/ae3` (final
-code, `bbt-20261230-151258`). Not repeated: lens cover, lamp, 30 minutes of divinus.
+code, `bbt-20261230-151258`). Repeated afterwards on the final code
+(`~/camlogs/ae4`): 30 minutes of divinus with two viewers at dusk, 54,003 and
+54,002 frames, no decode errors, none lost at capture, no single-frame flash in
+the mean brightness of every frame. Lights on and off: at most 4.2 s with the
+light itself changing, 0.7 s for one step up to 239. Exposure stayed at 824 lines
+throughout, so this run made no exposure/gain trades; `ae3` covers those. The lens
+wasn't covered again.
 Tools: `tools/ae-trade.c` (forcing AE needs a test-only `cap` module parameter),
 `tools/ae-sim/` (needs the step functions extracted to `step.inc`: from
 `isp_sensor_gain()` up to `isp_ae_update()`).
