@@ -531,6 +531,16 @@ boots. With the filter out, infrared makes the picture pale and purple.
   should, which the RGB to YCbCr matrix could make up for. Every player then gets
   the brightness right without a label. But JPEG expects the full range.
 
+**Stock labels its stream (measured 2026-12-30 over RTSP):** H.264 720p with
+full-range Y (9-255, 0.7% below 16) and the full-range flag set, no colour
+matrix given; its MJPEG has the same values. `DEST_YCRANGE` is off, day and
+night. It probably only applies to the ISP's own image DMA, which neither stock
+nor we use (a guess: it is in the memory format register).
+
+**So: label it, as stock does, but smaller than the patch below.** The range flag
+and the matrix from the source format, primaries and transfer "unspecified".
+Snapshots keep the full range that JPEG wants. The gamma variant is the fallback.
+
 **Separate PR, needs nothing:** the H.264 colour range and matrix in
 `gm-mcp200`. First make `TRY_FMT` replace invalid colour values instead of
 returning `-EINVAL`.
