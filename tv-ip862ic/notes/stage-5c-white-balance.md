@@ -1,8 +1,8 @@
 # Stage 5c: automatic white balance
 
-Started 2026-12-30 on top of OpenIPC/linux#976, branch
-`grainmedia/gm8126-isp210-awb` (`928406661`). **Not sent.** Works under lamp, LED and
-daylight. Left: lamps once more, and 30 minutes of divinus, with this version.
+Started 2026-12-30, qualified 2026-12-31, on top of OpenIPC/linux#976: branch
+`grainmedia/gm8126-isp210-awb` (`6ffcfd4f6`). **Not sent**: waits for #976. The owner finds
+daylight pictures equivalent to stock's.
 
 ## The ISP's AWB statistics, measured
 
@@ -31,7 +31,9 @@ White paper, gains taken out:
 
 | Light | R/G | B/G | product |
 |---|---|---|---|
-| incandescent lamp | 1.09 | 0.46 | 0.50 |
+| incandescent room light | 1.25 | 0.42 | 0.52 |
+| the same, 2026-12-30, first tool | 1.09 | 0.46 | 0.50 |
+| flashlight straight on the envelope | 0.74 | 0.49 | 0.36 |
 | lamp and phone LED | 0.83 | 0.52 | 0.43 |
 | stock's fixed gains (1188, 2004) | 0.86 | 0.51 | 0.44 |
 | phone LED | 0.73 | 0.57 | 0.41 |
@@ -42,8 +44,9 @@ White paper, gains taken out:
 
 Stock's fixed gains are not right for daylight either.
 
-So a window may be white if R/G is 0.5 to 1.3 and the product 0.38 to 0.54. A band
-along a straight line was tried first; it leaves out bluish light.
+So a window may be white if R/G is 0.49 to 1.46 and the product 0.32 to 0.59. Limits
+of 0.38 to 0.54 left out the flashlight. A band along a straight line was tried
+first; it leaves out bluish light.
 
 ## What the driver does
 
@@ -63,8 +66,16 @@ picture; U, V of 128, 128 is grey:
 - The same view on stock: darker (mean 76, ours 128), and yellow: B/G about 0.65 in
   the lower half, ours about 0.90. Pictures only on the laptop.
 
-**2026-12-30, evening, first version** (top and bottom row only, so to be
-repeated): white paper 127, 128 under the lamp and the phone LED, 128.5, 126.5 in
-dim bluish light; with stock's fixed gains 118, 140 and 135, 117 and 146, 112.
+**2026-12-31, evening, room light and flashlight** (`~/camlogs/awb5`), final version:
+
+- White envelope: 127, 128 under the room light, 127, 127 under the flashlight.
+- Red object filling the view: the gains move by 4% at most.
+- 20 sensor unbinds with four processes on the controls, 10 restarts, 900 frames: clean.
+
+**Dusk, 30 minutes of divinus with two viewers** (`~/camlogs/awb4`, same code with the
+narrower limits): 54,003 frames each, no decode errors, none lost at capture. Four
+single frames differ by 5-8 in brightness, unevenly across the picture and with the
+settings constant: light from outside, or reflections in the window. Exposure and
+gain were at their limits for the last 20 minutes.
 
 QEMU: `tools/awb/light.py` changes the light's colour while the driver runs.

@@ -280,9 +280,9 @@ static void isp_set_white(struct gm_isp210 *isp, u32 red, u32 blue)
 
 /*
  * Whether something of this colour can be white in some common light. Red and
- * blue against green, as an OV9710 sees white paper: 1.09 and 0.46 under an
- * incandescent lamp, 0.73 and 0.57 under a white LED, 0.66 and 0.78 on a cloudy
- * day, whose sky is 0.61 and 0.84. Their product stays about the same.
+ * blue against green, as an OV9710 sees white paper: 1.25 and 0.42 under an
+ * incandescent lamp, 0.74 and 0.49 or 0.57 under white LEDs, 0.66 and 0.78 on a
+ * cloudy day, whose sky is 0.61 and 0.84. Their product changes much less.
  */
 static bool isp_may_be_white(struct gm_isp210 *isp, u32 red, u32 green, u32 blue)
 {
@@ -291,8 +291,8 @@ static bool isp_may_be_white(struct gm_isp210 *isp, u32 red, u32 green, u32 blue
 	/* without the gains in use */
 	red = red * 1024 / green * 1024 / isp->red_gain;
 	blue = blue * 1024 / green * 1024 / isp->blue_gain;
-	return red >= 512 && red <= 1331 &&
-	       red * blue / 1024 >= 389 && red * blue / 1024 <= 553;
+	return red >= 500 && red <= 1500 &&
+	       red * blue / 1024 >= 330 && red * blue / 1024 <= 600;
 }
 
 /* The average of what may be white is taken for white, and made grey. */

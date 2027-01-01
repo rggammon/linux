@@ -39,6 +39,7 @@ def show(n,t=9,step=.5):
 show("start, stock's daylight (862,511)",4)
 light(1093,458); show("incandescent (1093,458), wants 937 2236")
 light(731,568); show("white LED (731,568), wants 1401 1803")
+light(740,486); show("the flashlight (740,486), wants 1384 2107")
 light(500,350); show("green light, not white: hold",4)
 light(1000,900); show("purple: hold",4)
 cmd("/ctl /dev/video0 awb=0 red=3000 blue=700"); rd(1); show("by hand",1.5)
