@@ -69,7 +69,7 @@ picture; U, V of 128, 128 is grey:
 **2026-12-31, evening, room light and flashlight** (`~/camlogs/awb5`), final version:
 
 - White envelope: 127, 128 under the room light, 127, 127 under the flashlight.
-- Red object filling the view: the gains move by 4% at most.
+- Red object filling the view: the gains move by 7% at most.
 - 20 sensor unbinds with four processes on the controls, 10 restarts, 900 frames: clean.
 
 **Dusk, 30 minutes of divinus with two viewers** (`~/camlogs/awb4`, same code with the
