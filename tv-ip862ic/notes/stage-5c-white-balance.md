@@ -1,8 +1,8 @@
 # Stage 5c: automatic white balance
 
 Started 2026-12-30, qualified 2026-12-31, on top of OpenIPC/linux#976: branch
-`grainmedia/gm8126-isp210-awb` (`09c9a3e08`). **Not sent**: waits for #976. Rebased since on the changes from
-its review (QEMU only). The owner finds daylight pictures equivalent to stock's.
+`grainmedia/gm8126-isp210-awb` (`168535588`). **Not sent**: waits for #976. Rebased since on the changes from
+its review, and the minimum raised to an eighth (both QEMU only). The owner finds daylight pictures equivalent to stock's.
 
 ## The ISP's AWB statistics, measured
 
@@ -52,8 +52,8 @@ first; it leaves out bluish light.
 
 16x9 windows, looked at every 8 frames. The average of those that may be white is
 made grey: at once when a stream starts or automatic is switched on, else an
-eighth of the way each time, from 3% off until 1%. Less than 1/32 of the picture:
-no change. A change of the gains throws away what was measured before it.
+eighth of the way each time, from 3% off until 1%. Less than an eighth of the
+picture (stock's minimum too; 1/32 in the camera sessions below): no change. A change of the gains throws away what was measured before it.
 
 ## Camera, with the owner
 
@@ -79,3 +79,18 @@ settings constant: light from outside, or reflections in the window. Exposure an
 gain were at their limits for the last 20 minutes.
 
 QEMU: `tools/awb/light.py` changes the light's colour while the driver runs.
+
+## Known limit: warm colours
+
+From a review on 2026-12-31. Calculated from sRGB colours, the inverse of the
+driver's colour matrix and the white points above; not measured on the camera:
+
+- Oak in cloudy daylight is R/G 1.00, B/G 0.53: close to white paper under a lamp.
+  Filling the view it is made grey (QEMU agrees), 34% too little red and 47% too
+  much blue. Under white LEDs too, and skin as well. A beige wall: 9% and 19%.
+- Saturated red, green, blue, brick and grass never pass.
+- Tighter limits can't fix it: the colours are the same. Brightness could, as
+  daylight is much brighter than lamps. Rockchip's own library (rkaiq) weighs each
+  light source by how likely it is indoors or outdoors at that brightness.
+
+**To do on the camera**: wood or cardboard, a hand, and white paper, in daylight.

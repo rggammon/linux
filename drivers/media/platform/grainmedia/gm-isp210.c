@@ -286,7 +286,8 @@ static void isp_set_white(struct gm_isp210 *isp, u32 red, u32 blue)
  * Whether something of this colour can be white in some common light. Red and
  * blue against green, as an OV9710 sees white paper: 1.25 and 0.42 under an
  * incandescent lamp, 0.74 and 0.49 or 0.57 under white LEDs, 0.66 and 0.78 on a
- * cloudy day, whose sky is 0.61 and 0.84. Their product changes much less.
+ * cloudy day, whose sky is 0.61 and 0.84. Their product changes less. Wood or
+ * skin in one light can look like white in another, and passes too.
  */
 static bool isp_may_be_white(struct gm_isp210 *isp, u32 red, u32 green, u32 blue)
 {
@@ -323,8 +324,8 @@ static void isp_awb_update(struct gm_isp210 *isp)
 		sum[2] += b;
 		pixels += n;
 	}
-	/* a coloured thing in front of the camera is no reason to change */
-	if (pixels < ISP_AWB_WINDOWS * ISP_AWB_PIXELS / 32)
+	/* an eighth of the picture, or a small coloured thing could decide */
+	if (pixels < ISP_AWB_WINDOWS * ISP_AWB_PIXELS / 8)
 		return;
 
 	red = clamp_t(u64, div64_u64(isp->red_gain * sum[1], sum[0]), 512, 4095);
@@ -610,7 +611,7 @@ static int isp_ae_init(struct gm_isp210 *isp, struct platform_device *pdev)
 
 /*
  * A TV-IP862IC's own settings in daylight. Everything else the ISP can do stays
- * off, but for the gamma below and the exposure statistics.
+ * off, but for the gamma below and the statistics.
  */
 static const struct reg_sequence isp_fixed_setup[] = {
 	{ 0x00c, 0x00000000 },	/* continuous capture from the sensor */
