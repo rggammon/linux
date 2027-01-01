@@ -262,7 +262,7 @@ State on 2026-12-30. "Fork" means done and tested, but not sent.
 | 3 | ISP210, capture link, first picture | OpenIPC/linux#928 | merged | |
 | 4 | Streaming | divinus: UYVY in the generic V4L2 backend of OpenIPC/divinus#72 | works on the camera | divinus#72 |
 | 4 | Shared RTSP code | divinus: small fixes; queues per viewer, if wanted | fork, to be split | nothing |
-| 5a | Automatic exposure | OpenIPC/linux#976 | open | review |
+| 5a | Automatic exposure | OpenIPC/linux#976 | open, requested change pushed 2026-12-31 | review |
 | 5a | H.264 colour label | OpenIPC/linux#977 | merged | |
 | 5b | IR-cut and IR LEDs by request | OpenIPC/divinus#123, #124 | open | review |
 | 5c | White balance | linux: AWB in `gm-isp210` | done on the fork, to be sent | OpenIPC/linux#976 |

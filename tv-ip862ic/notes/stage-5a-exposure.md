@@ -55,6 +55,16 @@ Tools: `tools/ae-trade.c` (forcing AE needs a test-only `cap` module parameter),
 `tools/ae-sim/` (needs the step functions extracted to `step.inc`: from
 `isp_sensor_gain()` up to `isp_ae_update()`).
 
+**Maintainer's review, 2026-12-31** (two commits, `6cce5d4be`):
+
+- At 50 Hz the longest exposure, 824 lines, is 3.3 half-cycles. Now 744 where gain
+  can make up for it. 60 Hz keeps 824 (3.98; within 1/32 counts as whole).
+- A late interrupt with both banks ready could set the gains together with the
+  exposure. Now only the newer bank is used. With 75 ms of delay in QEMU: 50 times
+  in 30 s before, never now.
+- Camera (`~/camlogs/ae7`): 744 and 824 lines when switching, every frame within
+  124-128. A run in the dark kept 824, with the gain used up.
+
 ## First version
 
 Work started 2026-12-26, qualified 2026-12-27. **Automatic exposure and

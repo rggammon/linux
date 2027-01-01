@@ -1,8 +1,8 @@
 # Stage 5c: automatic white balance
 
 Started 2026-12-30, qualified 2026-12-31, on top of OpenIPC/linux#976: branch
-`grainmedia/gm8126-isp210-awb` (`6ffcfd4f6`). **Not sent**: waits for #976. The owner finds
-daylight pictures equivalent to stock's.
+`grainmedia/gm8126-isp210-awb` (`09c9a3e08`). **Not sent**: waits for #976. Rebased since on the changes from
+its review (QEMU only). The owner finds daylight pictures equivalent to stock's.
 
 ## The ISP's AWB statistics, measured
 
