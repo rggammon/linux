@@ -1,6 +1,6 @@
 # Stage 5c: automatic white balance
 
-Started 2026-12-30, qualified 2027-01-01: branch `grainmedia/gm8126-isp210-awb` (`7f0dc8130`), on
+Started 2026-12-30, qualified 2027-01-01: branch `grainmedia/gm8126-isp210-awb` (`40a91d6d2`), on
 top of the clock fix (`stream-start-clock-switch.md`), which goes first. **Not sent**. The owner finds
 daylight pictures equivalent to stock's.
 

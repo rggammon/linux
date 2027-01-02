@@ -31,6 +31,8 @@
 #define PMU_ISP_OFF		BIT(12)
 #define PMU_CLOCKS		0x28
 #define PMU_CAPTURE_CLOCK	GENMASK(21, 20)	/* 0: the sensor's */
+#define PMU_GATES		0x38
+#define PMU_CAPTURE_CLOCK_OFF	BIT(25)
 #define ISP_FUNCTION		0x000
 #define ISP_CAPTURE		BIT(31)
 #define ISP_GAMMA		BIT(5)
@@ -857,7 +859,9 @@ static int isp_switch_capture_clock(struct gm_isp210 *isp)
 	regmap_write(isp->regs, ISP_FUNCTION, ISP_GAMMA | ISP_AEWB);
 	/* the last lines are still on their way */
 	usleep_range(2000, 3000);
+	regmap_set_bits(isp->pmu, PMU_GATES, PMU_CAPTURE_CLOCK_OFF);
 	regmap_update_bits(isp->pmu, PMU_CLOCKS, PMU_CAPTURE_CLOCK, 0);
+	regmap_clear_bits(isp->pmu, PMU_GATES, PMU_CAPTURE_CLOCK_OFF);
 	regmap_write(isp->regs, ISP_FUNCTION,
 		     ISP_CAPTURE | ISP_GAMMA | ISP_AEWB);
 	return 0;
