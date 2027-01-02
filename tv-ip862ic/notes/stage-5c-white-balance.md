@@ -1,8 +1,8 @@
 # Stage 5c: automatic white balance
 
-Started 2026-12-30, qualified 2026-12-31, on top of OpenIPC/linux#976: branch
-`grainmedia/gm8126-isp210-awb` (`168535588`). **Not sent**: waits for #976. Rebased since on the changes from
-its review, and the minimum raised to an eighth (both QEMU only). The owner finds daylight pictures equivalent to stock's.
+Started 2026-12-30, qualified 2027-01-01: branch `grainmedia/gm8126-isp210-awb` (`7f0dc8130`), on
+top of the clock fix (`stream-start-clock-switch.md`), which goes first. **Not sent**. The owner finds
+daylight pictures equivalent to stock's.
 
 ## The ISP's AWB statistics, measured
 
@@ -93,4 +93,14 @@ driver's colour matrix and the white points above; not measured on the camera:
   daylight is much brighter than lamps. Rockchip's own library (rkaiq) weighs each
   light source by how likely it is indoors or outdoors at that brightness.
 
-**To do on the camera**: wood or cardboard, a hand, and white paper, in daylight.
+**Confirmed on the camera**, 2027-01-01, daylight in the room, lamps off. White paper is 0.71/0.67
+there and wants gains 1436, 1535:
+
+| In view | R/G | B/G | gains | red | blue |
+|---|---|---|---|---|---|
+| envelope | 0.71 | 0.67 | 1461, 1528 | +2% | 0 |
+| paper bag, all of it | 0.91 | 0.45 | 1141, 2163 | -21% | +41% |
+| a hand, all of it | 1.00 | 0.55 | 1041, 1879 | -27% | +22% |
+| the bag, part of it | | | 1348, 1765 | -6% | +15% |
+
+Back within about 15 s. In this room brightness would tell them apart: gain 2 by day, 50 by lamp.
